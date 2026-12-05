@@ -194,30 +194,71 @@ object MidiImporter {
             )
         }
 
+        // Cache barlines once. Off-grid barlines cannot be represented on the
+        // 1/16 grid; retain exact quantized lengths rather than truncate them.
+        val lastBeat = parsed.notes.maxOf { it.endTick }.toFloat() / parsed.ticksPerQuarter + 0.25f
+        val boundaries = ScoreTimeSignatures.measureBoundaries(timeSignatures, lastBeat)
+        val barlines = boundaries.filter {
+            abs(it - ScoreTimeline.quantizeBeat(it)) <= 0.001f
+        }.map { ScoreTimeline.quantizeBeat(it) }.distinct()
+        if (barlines.size < boundaries.size) {
+            warnings += "Some barlines are off the 1/16-note grid; notes may cross those barlines to preserve their length."
+        }
         var quantizedCount = 0
+        var tiedCount = 0
+        var droppedCount = 0
+        var trimmedCount = 0
+        var importedNoteCount = 0
         val tracks = grouped.take(ScoreTracks.MAX_TRACKS).mapIndexedNotNull { index, group ->
             val sourceTrack = group.sourceTracks.first()
             val channel = group.channel
             val state = stateFor(group)
-            val events = group.notes
-                .sortedWith(compareBy<RawNote> { it.startTick }.thenBy { it.pitch }.thenBy { it.endTick })
-                .map { raw ->
-                    val rawStart = raw.startTick.toFloat() / parsed.ticksPerQuarter.toFloat()
-                    val rawLength = ((raw.endTick - raw.startTick).coerceAtLeast(1L)).toFloat() /
-                        parsed.ticksPerQuarter.toFloat()
-                    val startBeat = ScoreTimeline.quantizeBeat(rawStart)
-                    val written = nearestWrittenDuration(rawLength)
-                    if (abs(startBeat - rawStart) > 0.001f || abs(written.beats - rawLength) > 0.001f) {
+            val events = group.notes.groupBy { it.pitch }.values.flatMap { samePitch ->
+                val quantized = samePitch.map { raw ->
+                    val rawStart = raw.startTick.toFloat() / parsed.ticksPerQuarter
+                    val rawEnd = raw.endTick.toFloat() / parsed.ticksPerQuarter
+                    val start = ScoreTimeline.quantizeBeat(rawStart)
+                    val end = maxOf(start + 0.25f, ScoreTimeline.quantizeBeat(rawEnd))
+                    QuantizedNote(raw, start, end)
+                }.groupBy { it.start }.values.map { simultaneous ->
+                    droppedCount += simultaneous.size - 1
+                    simultaneous.maxWithOrNull(
+                        compareBy<QuantizedNote> { it.end - it.start }
+                            .thenBy { it.raw.endTick - it.raw.startTick }
+                            .thenBy { it.raw.velocity },
+                    )!!
+                }.sortedBy { it.start }
+                quantized.flatMapIndexed { noteIndex, note ->
+                    val nextStart = quantized.getOrNull(noteIndex + 1)?.start
+                    val end = if (nextStart != null && nextStart < note.end) {
+                        trimmedCount += 1
+                        nextStart
+                    } else note.end
+                    if (end - note.start < 0.25f - 0.001f) {
+                        droppedCount += 1
+                        return@flatMapIndexed emptyList<ScoreNote>()
+                    }
+                    val raw = note.raw
+                    val rawStart = raw.startTick.toFloat() / parsed.ticksPerQuarter
+                    val rawEnd = raw.endTick.toFloat() / parsed.ticksPerQuarter
+                    if (abs(note.start - rawStart) > 0.001f || abs(end - rawEnd) > 0.001f) {
                         quantizedCount += 1
                     }
-                    ScoreNote(
-                        midiPitch = raw.pitch.coerceIn(0, 127),
-                        duration = written.duration,
-                        startBeat = startBeat,
-                        velocity = raw.velocity.coerceIn(1, 127),
-                        dotted = written.dotted,
-                    )
+                    val pieces = writtenChain(note.start, end, barlines)
+                    if (pieces.size > 1) tiedCount += 1
+                    importedNoteCount += 1
+                    pieces.mapIndexed { i, (beat, written) ->
+                        ScoreNote(
+                            midiPitch = raw.pitch.coerceIn(0, 127),
+                            duration = written.duration,
+                            startBeat = beat,
+                            velocity = raw.velocity.coerceIn(1, 127),
+                            dotted = written.dotted,
+                            tieToNext = i < pieces.lastIndex,
+                        )
+                    }
                 }
+            }.sortedWith(compareBy<ScoreNote> { it.startBeat }.thenBy { it.midiPitch })
 
             if (events.isEmpty()) return@mapIndexedNotNull null
             val sourceNames = group.sourceTracks
@@ -268,6 +309,10 @@ object MidiImporter {
             warnings += "$quantizedCount note${if (quantizedCount == 1) " was" else "s were"} quantized to Score Forge's 1/16-note notation grid."
         }
 
+        if (tiedCount > 0) warnings += "$tiedCount note(s) were written as tied notes to keep their exact length."
+        if (droppedCount > 0) warnings += "$droppedCount overlapping or duplicate same-pitch note(s) were dropped."
+        if (trimmedCount > 0) warnings += "$trimmedCount overlapping same-pitch note(s) were shortened to preserve separate attacks."
+
         val safeName = ScoreProjectSnapshot.sanitizeProjectName(projectName)
         val first = tracks.first()
         val snapshot = ScoreProjectSnapshot(
@@ -287,7 +332,7 @@ object MidiImporter {
         return MidiImportResult(
             snapshot = snapshot,
             importedTrackCount = tracks.size,
-            importedNoteCount = tracks.sumOf { it.notes.size },
+            importedNoteCount = importedNoteCount,
             bpm = bpm,
             warnings = warnings.distinct(),
         )
@@ -363,9 +408,33 @@ object MidiImporter {
         WrittenDuration(NoteDuration.WHOLE, true, 6f),
     )
 
-    private fun nearestWrittenDuration(beats: Float): WrittenDuration =
-        writtenDurations.minByOrNull { abs(it.beats - beats.coerceAtLeast(0.01f)) }
-            ?: WrittenDuration(NoteDuration.SIXTEENTH, false, 0.25f)
+    private data class QuantizedNote(val raw: RawNote, val start: Float, val end: Float)
+
+    /** Split a grid-aligned span at representable barlines, then into written durations. */
+    private fun writtenChain(
+        startBeat: Float,
+        endBeat: Float,
+        barlines: List<Float>,
+    ): List<Pair<Float, WrittenDuration>> {
+        val result = mutableListOf<Pair<Float, WrittenDuration>>()
+        var position = startBeat
+        fun fillTo(segmentEnd: Float) {
+            while (segmentEnd - position >= 0.25f - 0.001f) {
+                val remaining = segmentEnd - position
+                val written = writtenDurations.last { it.beats <= remaining + 0.001f }
+                result += position to written
+                position += written.beats
+            }
+        }
+        val found = barlines.binarySearch(startBeat)
+        var index = if (found >= 0) found + 1 else -found - 1
+        while (index < barlines.size && barlines[index] < endBeat - 0.001f) {
+            fillTo(barlines[index])
+            index += 1
+        }
+        fillTo(endBeat)
+        return result
+    }
 
     private fun resolveTempos(
         events: List<TempoEvent>,
