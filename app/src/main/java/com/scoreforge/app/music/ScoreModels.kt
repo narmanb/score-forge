@@ -316,15 +316,16 @@ object ScoreTies {
     fun targetIndex(events: List<ScoreEvent>, sourceIndex: Int): Int? {
         val source = events.getOrNull(sourceIndex) as? ScoreNote ?: return null
         val targetBeat = source.startBeat + source.effectiveBeats
-        return events.indices
-            .asSequence()
-            .filter { it != sourceIndex }
-            .mapNotNull { index -> (events[index] as? ScoreNote)?.let { index to it } }
-            .filter { (_, note) ->
-                note.midiPitch == source.midiPitch && abs(note.startBeat - targetBeat) <= EPSILON
-            }
-            .minByOrNull { (index, _) -> index }
-            ?.first
+        // The first matching index is also the lowest index. Avoid allocating a
+        // sequence and a Pair for every event in this hot playback/UI path.
+        for (index in events.indices) {
+            if (index == sourceIndex) continue
+            val note = events[index] as? ScoreNote ?: continue
+            if (note.midiPitch == source.midiPitch &&
+                abs(note.startBeat - targetBeat) <= EPSILON
+            ) return index
+        }
+        return null
     }
 
     fun hasValidTie(events: List<ScoreEvent>, sourceIndex: Int): Boolean {
@@ -334,12 +335,18 @@ object ScoreTies {
 
     fun incomingTieSourceIndex(events: List<ScoreEvent>, targetIndex: Int): Int? {
         val target = events.getOrNull(targetIndex) as? ScoreNote ?: return null
-        return events.indices.firstOrNull { sourceIndex ->
-            sourceIndex != targetIndex &&
-                (events[sourceIndex] as? ScoreNote)?.tieToNext == true &&
-                targetIndex(events, sourceIndex) == targetIndex &&
-                (events[sourceIndex] as ScoreNote).midiPitch == target.midiPitch
+        // Reject unrelated notes before resolving their targets. Previously every
+        // tied source triggered a full-track scan for every possible continuation,
+        // which made imported scores with many ties effectively cubic in size.
+        for (sourceIndex in events.indices) {
+            if (sourceIndex == targetIndex) continue
+            val source = events[sourceIndex] as? ScoreNote ?: continue
+            if (!source.tieToNext || source.midiPitch != target.midiPitch) continue
+            if (abs(source.startBeat + source.effectiveBeats - target.startBeat) > EPSILON) continue
+            // Preserve the lowest-index target rule even for duplicate notes.
+            if (targetIndex(events, sourceIndex) == targetIndex) return sourceIndex
         }
+        return null
     }
 
     fun isContinuation(events: List<ScoreEvent>, noteIndex: Int): Boolean =
