@@ -31,7 +31,16 @@ class MidiTrackTransferTest {
         assertEquals("Original project", result.projectName)
         assertEquals(destination.effectiveTempoChanges(), result.effectiveTempoChanges())
         val reopened = requireNotNull(ScoreProjectCodec.decode(ScoreProjectCodec.encode(result)))
-        assertEquals(result.effectiveTracks(), reopened.effectiveTracks())
+        // The existing project codec restores editing cursors at or after the
+        // end of written music. Import intentionally starts the new cursor at zero.
+        assertEquals(0f, result.tracks.last().cursorBeat, 0.001f)
+        val expectedTracks = result.effectiveTracks().map { track ->
+            track.copy(cursorBeat = maxOf(track.cursorBeat, ScoreTimeline.endBeat(track.events)))
+        }
+        assertEquals(expectedTracks, reopened.effectiveTracks())
+        assertEquals(result.activeTrackIndex, reopened.activeTrackIndex)
+        assertEquals(result.effectiveTempoChanges(), reopened.effectiveTempoChanges())
+        assertEquals(result.projectName, reopened.projectName)
     }
 
     @Test
