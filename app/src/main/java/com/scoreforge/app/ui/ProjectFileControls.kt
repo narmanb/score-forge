@@ -370,7 +370,45 @@ fun ProjectFileControls(
                                     output = output,
                                     onProgress = { progress ->
                                         scope.launch {
-                                            if (importChoiceOpen) {
+                                        if (wavRenderProgress != null) {
+                                                wavRenderProgress = progress.coerceIn(0f, 1f)
+                                            }
+                                        }
+                                    },
+                                )
+                            }
+                            PendingWavExport(
+                                tempFile = tempFile!!,
+                                result = exported,
+                                suggestedName = "$safeName.wav",
+                            )
+                        }.onFailure {
+                            tempFile?.delete()
+                        }
+                    }
+                    wavRenderProgress = null
+                    renderResult.onSuccess { pending ->
+                        pendingWavExport = pending
+                        status = "WAV rendered • choose save location"
+                        wavExportLauncher.launch(pending.suggestedName)
+                    }.onFailure { error ->
+                        status = error.message ?: "WAV export failed"
+                    }
+                }
+            },
+            enabled = wavRenderProgress == null && pendingWavExport == null,
+        ) {
+            Text("Export WAV")
+        }
+
+        Text(
+            status,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+
+    if (importChoiceOpen) {
         AlertDialog(
             onDismissRequest = { importChoiceOpen = false },
             title = { Text("Import MIDI") },
@@ -500,44 +538,6 @@ fun ProjectFileControls(
             dismissButton = {
                 ScoreForgeTextButton(onClick = { exportChoiceOpen = false }) { Text("Cancel") }
             },
-        )
-    }
-
-    if (wavRenderProgress != null) {
-                                                wavRenderProgress = progress.coerceIn(0f, 1f)
-                                            }
-                                        }
-                                    },
-                                )
-                            }
-                            PendingWavExport(
-                                tempFile = tempFile!!,
-                                result = exported,
-                                suggestedName = "$safeName.wav",
-                            )
-                        }.onFailure {
-                            tempFile?.delete()
-                        }
-                    }
-                    wavRenderProgress = null
-                    renderResult.onSuccess { pending ->
-                        pendingWavExport = pending
-                        status = "WAV rendered • choose save location"
-                        wavExportLauncher.launch(pending.suggestedName)
-                    }.onFailure { error ->
-                        status = error.message ?: "WAV export failed"
-                    }
-                }
-            },
-            enabled = wavRenderProgress == null && pendingWavExport == null,
-        ) {
-            Text("Export WAV")
-        }
-
-        Text(
-            status,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 
