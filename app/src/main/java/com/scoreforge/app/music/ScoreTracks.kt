@@ -75,6 +75,28 @@ object ScoreTracks {
         )
     }
 
+    /** Insert an independently editable copy immediately after the selected track. */
+    fun duplicateTrack(
+        tracks: List<ScoreTrack>,
+        index: Int,
+        muteOriginal: Boolean = false,
+    ): List<ScoreTrack>? {
+        if (tracks.size >= MAX_TRACKS || index !in tracks.indices) return null
+        val original = tracks[index]
+        val suffix = " (Copy)"
+        val duplicate = original.copy(
+            id = nextId(tracks),
+            name = original.name.take(80 - suffix.length) + suffix,
+            events = original.events.toList(),
+            timeSignatures = original.timeSignatures.toList(),
+            muted = if (muteOriginal) false else original.muted,
+        )
+        return tracks.toMutableList().apply {
+            if (muteOriginal) set(index, original.copy(muted = true))
+            add(index + 1, duplicate)
+        }
+    }
+
     fun audibleTracks(tracks: List<ScoreTrack>): List<ScoreTrack> {
         val unmuted = tracks.filterNot { it.muted }.take(MAX_TRACKS)
         return if (unmuted.any { it.solo }) unmuted.filter { it.solo } else unmuted
