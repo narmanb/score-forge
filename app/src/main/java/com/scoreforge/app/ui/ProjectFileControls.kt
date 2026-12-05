@@ -492,7 +492,7 @@ fun ProjectFileControls(
                         pendingMidiExport = selected
                         exportChoiceOpen = false
                         val name = if (selected.tracks.size == 1) selected.tracks.single().name else projectName
-                        val safeName = name.map { if (it in "/\\\\:*?\\"<>|") '_' else it }.joinToString("").ifBlank { "Untitled" }
+                        val safeName = name.map { if (it.code in listOf(47, 92, 58, 42, 63, 34, 60, 62, 124)) '_' else it }.joinToString("").ifBlank { "Untitled" }
                         midiExportLauncher.launch("$safeName.mid")
                     },
                 ) { Text("Export") }
