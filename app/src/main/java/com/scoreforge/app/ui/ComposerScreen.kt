@@ -1458,6 +1458,16 @@ fun ScoreForgeComposerScreen(
                     },
                 )
 
+                PlaybackTimeControls(
+                    tempoChanges = tempoChanges,
+                    endBeat = ScoreTracks.endBeat(tracks),
+                    isPlaying = isPlaying,
+                    canPlay = playableNoteCount > 0 && !liveRecordingActive && !comfortTempoCapturing,
+                    canSeek = !liveRecordingActive && !comfortTempoCapturing,
+                    onPlay = ::startPlayback,
+                    onStop = ::stopPlayback,
+                )
+
                 ProjectFileControls(
                     projectName = projectName,
                     activeTrackName = activeTrack.name,
