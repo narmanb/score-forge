@@ -90,13 +90,13 @@ internal fun PlaybackTimeControls(
             ) { Text("Go to time") }
         }
         Slider(
-            value = (preview ?: elapsed.toFloat()).coerceIn(0f, duration.toFloat().coerceAtLeast(1f)),
+            value = (preview ?: elapsed.toFloat()).coerceIn(0f, duration.toFloat().takeIf { it > 0f } ?: 1f),
             onValueChange = { preview = it },
             onValueChangeFinished = {
                 preview?.let { seek(it.toDouble()) }
                 preview = null
             },
-            valueRange = 0f..duration.toFloat().coerceAtLeast(1f),
+            valueRange = 0f..duration.toFloat().takeIf { it > 0f } ?: 1f,
             enabled = seekEnabled,
         )
         if (isPlaying && canSeek) {
