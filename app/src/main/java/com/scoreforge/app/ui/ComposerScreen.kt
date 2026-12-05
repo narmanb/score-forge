@@ -1156,6 +1156,23 @@ fun ScoreForgeComposerScreen(
         syncHistoryButtons()
     }
 
+    fun duplicateActiveTrack(muteOriginal: Boolean) {
+        if (tracks.size >= ScoreTracks.MAX_TRACKS) return
+        stopPlayback()
+        stopLiveRecording()
+        cancelNaturalEntryGroup()
+        LiveInstrumentBus.allNotesOff()
+        val index = activeIndex()
+        val updated = ScoreTracks.duplicateTrack(tracks, index, muteOriginal) ?: return
+        recordBeforeScoreEdit()
+        tracks.clear()
+        tracks.addAll(updated)
+        activeTrackIndex = index + 1
+        selectedEventIndex = -1
+        mixerGestureHistoryRecorded = false
+        syncHistoryButtons()
+    }
+
     fun renameActiveTrack(name: String) {
         val safeName = name.replace('\t', ' ').replace('\n', ' ').trim().take(80)
         if (safeName.isBlank() || safeName == currentTrack().name) return
@@ -1442,6 +1459,7 @@ fun ScoreForgeComposerScreen(
                     activeTrackIndex = safeActiveTrackIndex,
                     onSelectTrack = ::selectTrack,
                     onAddTrack = ::addTrack,
+                    onDuplicateTrack = ::duplicateActiveTrack,
                     onRenameTrack = ::renameActiveTrack,
                     onToggleMute = ::toggleActiveTrackMute,
                     onToggleSolo = ::toggleActiveTrackSolo,
