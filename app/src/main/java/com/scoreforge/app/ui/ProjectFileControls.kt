@@ -3,6 +3,8 @@ package com.scoreforge.app.ui
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,6 +12,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -29,6 +33,10 @@ import com.scoreforge.app.ExternalFileTypes
 import com.scoreforge.app.audio.WavAudioExporter
 import com.scoreforge.app.music.MidiExporter
 import com.scoreforge.app.music.MidiImporter
+import com.scoreforge.app.music.MidiImportResult
+import com.scoreforge.app.music.MidiTrackTransfer
+import com.scoreforge.app.music.TrackImportTiming
+import com.scoreforge.app.music.ScoreTracks
 import com.scoreforge.app.music.ScoreProjectCodec
 import com.scoreforge.app.music.ScoreProjectSnapshot
 import java.io.File
@@ -53,6 +61,7 @@ fun ProjectFileControls(
     onClearTrack: () -> Unit,
     onRenameProject: (String) -> Unit,
     onOpenProject: (ScoreProjectSnapshot) -> Unit,
+    onAppendMidiTracks: (ScoreProjectSnapshot) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -61,6 +70,14 @@ fun ProjectFileControls(
     var newProjectDialogOpen by remember { mutableStateOf(false) }
     var renameText by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("Autosave on") }
+    var importChoiceOpen by remember { mutableStateOf(false) }
+    var appendImport by remember { mutableStateOf(false) }
+    var pendingMidiImport by remember { mutableStateOf<MidiImportResult?>(null) }
+    var importSelectedIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var importTiming by remember { mutableStateOf(TrackImportTiming.KEEP_PROJECT_BEATS) }
+    var exportChoiceOpen by remember { mutableStateOf(false) }
+    var exportSelectedIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var pendingMidiExport by remember { mutableStateOf<ScoreProjectSnapshot?>(null) }
     var midiImportWarnings by remember { mutableStateOf<List<String>>(emptyList()) }
     var midiExportWarnings by remember { mutableStateOf<List<String>>(emptyList()) }
     var wavExportWarnings by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -164,9 +181,16 @@ fun ProjectFileControls(
             }
 
             result.onSuccess { imported ->
-                onOpenProject(imported.snapshot)
-                status = imported.statusText()
-                midiImportWarnings = imported.warnings
+                if (appendImport) {
+                    pendingMidiImport = imported
+                    importSelectedIds = imported.snapshot.effectiveTracks().map { it.id }.toSet()
+                    importTiming = TrackImportTiming.KEEP_PROJECT_BEATS
+                    status = "Choose tracks to import"
+                } else {
+                    onOpenProject(imported.snapshot)
+                    status = imported.statusText()
+                    midiImportWarnings = imported.warnings
+                }
             }.onFailure { error ->
                 status = error.message ?: "MIDI import failed"
             }
@@ -176,8 +200,9 @@ fun ProjectFileControls(
     val midiExportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("audio/midi"),
     ) { uri ->
+        val snapshot = pendingMidiExport ?: snapshotProvider()
+        pendingMidiExport = null
         if (uri == null) return@rememberLauncherForActivityResult
-        val snapshot = snapshotProvider()
         scope.launch {
             status = "Exporting MIDI…"
             val result = withContext(Dispatchers.IO) {
@@ -307,7 +332,7 @@ fun ProjectFileControls(
         ScoreForgeOutlinedButton(
             onClick = {
                 midiImportWarnings = emptyList()
-                midiImportLauncher.launch("audio/midi")
+                importChoiceOpen = true
             },
         ) {
             Text("Import MIDI")
@@ -316,10 +341,9 @@ fun ProjectFileControls(
         ScoreForgeOutlinedButton(
             onClick = {
                 midiExportWarnings = emptyList()
-                val safeName = ScoreProjectSnapshot.sanitizeProjectName(projectName)
-                    .replace(Regex("[\\/:*?\"<>|]"), "_")
-                    .ifBlank { "Untitled" }
-                midiExportLauncher.launch("$safeName.mid")
+                val snapshot = snapshotProvider()
+                exportSelectedIds = snapshot.effectiveTracks().map { it.id }.toSet()
+                exportChoiceOpen = true
             },
         ) {
             Text("Export MIDI")
@@ -346,7 +370,7 @@ fun ProjectFileControls(
                                     output = output,
                                     onProgress = { progress ->
                                         scope.launch {
-                                            if (wavRenderProgress != null) {
+                                        if (wavRenderProgress != null) {
                                                 wavRenderProgress = progress.coerceIn(0f, 1f)
                                             }
                                         }
@@ -381,6 +405,139 @@ fun ProjectFileControls(
             status,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+
+    if (importChoiceOpen) {
+        AlertDialog(
+            onDismissRequest = { importChoiceOpen = false },
+            title = { Text("Import MIDI") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ScoreForgeOutlinedButton(onClick = {
+                        appendImport = false
+                        importChoiceOpen = false
+                        midiImportLauncher.launch("audio/midi")
+                    }) { Text("Open as New Project") }
+                    Text("Replaces the current composition. Save a copy first if needed.")
+                    ScoreForgeOutlinedButton(onClick = {
+                        appendImport = true
+                        importChoiceOpen = false
+                        midiImportLauncher.launch("audio/midi")
+                    }) { Text("Add Tracks to Current Project") }
+                    Text("Choose all or individual tracks without replacing existing notes.")
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                ScoreForgeTextButton(onClick = { importChoiceOpen = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    pendingMidiImport?.let { imported ->
+        val incoming = imported.snapshot.effectiveTracks()
+        val available = ScoreTracks.MAX_TRACKS - snapshotProvider().effectiveTracks().size
+        AlertDialog(
+            onDismissRequest = { pendingMidiImport = null },
+            title = { Text("Import tracks") },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    Text("${importSelectedIds.size} selected • $available track slots available")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ScoreForgeTextButton(onClick = { importSelectedIds = incoming.map { it.id }.toSet() }) { Text("All") }
+                        ScoreForgeTextButton(onClick = { importSelectedIds = emptySet() }) { Text("None") }
+                    }
+                    incoming.forEach { track ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = track.id in importSelectedIds,
+                                onCheckedChange = { checked ->
+                                    importSelectedIds = if (checked) importSelectedIds + track.id else importSelectedIds - track.id
+                                },
+                            )
+                            Text(track.name)
+                        }
+                    }
+                    Text("Tempo handling", style = MaterialTheme.typography.titleSmall)
+                    listOf(
+                        TrackImportTiming.KEEP_PROJECT_BEATS to "Keep project tempo and align beats",
+                        TrackImportTiming.PRESERVE_SECONDS to "Adjust imported notes to preserve playback timing",
+                        TrackImportTiming.USE_IMPORTED_TEMPO to "Use MIDI tempo (also changes existing playback speed)",
+                    ).forEach { (option, label) ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = importTiming == option, onClick = { importTiming = option })
+                            Text(label)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                ScoreForgeTextButton(
+                    enabled = importSelectedIds.isNotEmpty() && importSelectedIds.size <= available,
+                    onClick = {
+                        val result = runCatching {
+                            MidiTrackTransfer.append(snapshotProvider(), imported.snapshot, importSelectedIds, importTiming)
+                        }
+                        result.onSuccess { transfer ->
+                            onAppendMidiTracks(transfer.snapshot)
+                            status = "Added ${importSelectedIds.size} MIDI track(s)"
+                            midiImportWarnings = (imported.warnings + transfer.warnings).distinct()
+                            pendingMidiImport = null
+                        }.onFailure { status = it.message ?: "Could not add tracks" }
+                    },
+                ) { Text("Import") }
+            },
+            dismissButton = {
+                ScoreForgeTextButton(onClick = { pendingMidiImport = null }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (exportChoiceOpen) {
+        val snapshot = snapshotProvider()
+        val tracks = snapshot.effectiveTracks()
+        val activeId = tracks[snapshot.activeTrackIndex.coerceIn(0, tracks.lastIndex)].id
+        AlertDialog(
+            onDismissRequest = { exportChoiceOpen = false },
+            title = { Text("Export MIDI tracks") },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        ScoreForgeTextButton(onClick = { exportSelectedIds = tracks.map { it.id }.toSet() }) { Text("All") }
+                        ScoreForgeTextButton(onClick = { exportSelectedIds = setOf(activeId) }) { Text("Active track") }
+                        ScoreForgeTextButton(onClick = { exportSelectedIds = emptySet() }) { Text("None") }
+                    }
+                    tracks.forEach { track ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = track.id in exportSelectedIds,
+                                onCheckedChange = { checked ->
+                                    exportSelectedIds = if (checked) exportSelectedIds + track.id else exportSelectedIds - track.id
+                                },
+                            )
+                            Text(track.name)
+                        }
+                    }
+                    Text("Selected tracks retain project tempo and meter. Muted tracks are included if selected.")
+                }
+            },
+            confirmButton = {
+                ScoreForgeTextButton(
+                    enabled = exportSelectedIds.isNotEmpty(),
+                    onClick = {
+                        val selected = MidiTrackTransfer.subset(snapshot, exportSelectedIds)
+                        pendingMidiExport = selected
+                        exportChoiceOpen = false
+                        val name = if (selected.tracks.size == 1) selected.tracks.single().name else projectName
+                        val safeName = name.map { if (it.code in listOf(47, 92, 58, 42, 63, 34, 60, 62, 124)) '_' else it }.joinToString("").ifBlank { "Untitled" }
+                        midiExportLauncher.launch("$safeName.mid")
+                    },
+                ) { Text("Export") }
+            },
+            dismissButton = {
+                ScoreForgeTextButton(onClick = { exportChoiceOpen = false }) { Text("Cancel") }
+            },
         )
     }
 

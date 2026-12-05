@@ -7,6 +7,53 @@ import org.junit.Test
 
 class ScoreTracksTest {
     @Test
+    fun duplicateTrackCopiesSettingsAndAllowsIndependentEdits() {
+        val original = ScoreTrack(
+            id = 5,
+            name = "Lead",
+            events = listOf(
+                ScoreNote(60, NoteDuration.HALF, 0f, velocity = 77, tieToNext = true),
+                ScoreNote(60, NoteDuration.QUARTER, 2f, velocity = 77),
+            ),
+            cursorBeat = 1f,
+            presetBank = 2,
+            presetProgram = 40,
+            volume = 85,
+            pan = -12,
+        )
+        val next = ScoreTrack(id = 8, name = "Bass")
+        val duplicated = requireNotNull(ScoreTracks.duplicateTrack(listOf(original, next), 0))
+        assertEquals(listOf(5, 9, 8), duplicated.map { it.id })
+        assertEquals(original.copy(id = 9, name = "Lead (Copy)"), duplicated[1])
+        assertEquals(original, duplicated[0])
+        val edited = duplicated[1].copy(events = emptyList())
+        assertTrue(edited.events.isEmpty())
+        assertEquals(2, duplicated[0].notes.size)
+    }
+
+    @Test
+    fun duplicateAndMuteOriginalIsOneUndoableEdit() {
+        val original = ScoreTrack(id = 1, name = "Lead", solo = true)
+        val before = ScoreEditState(emptyList(), 0f, listOf(original), 0)
+        val history = ScoreEditHistory()
+        history.recordBeforeChange(before)
+        val tracks = requireNotNull(ScoreTracks.duplicateTrack(before.tracks, 0, true))
+        val after = before.copy(tracks = tracks, activeTrackIndex = 1)
+        assertTrue(tracks[0].muted)
+        assertFalse(tracks[1].muted)
+        assertEquals(listOf(tracks[1]), ScoreTracks.audibleTracks(tracks))
+        assertEquals(before, history.undo(after))
+        assertEquals(after, history.redo(before))
+    }
+
+    @Test
+    fun duplicationRespectsTrackLimitAndInvalidSelection() {
+        val tracks = (1..ScoreTracks.MAX_TRACKS).map { ScoreTrack(it, "Track $it") }
+        assertEquals(null, ScoreTracks.duplicateTrack(tracks, 0))
+        assertEquals(null, ScoreTracks.duplicateTrack(tracks.take(1), 1))
+    }
+
+    @Test
     fun nextIdSurvivesDeletedTrackNumbers() {
         val tracks = listOf(
             ScoreTrack(id = 1, name = "Track 1"),

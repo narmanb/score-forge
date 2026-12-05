@@ -320,6 +320,7 @@ fun ScoreForgeComposerScreen(
             cursorBeat = current.cursorBeat,
             tracks = tracks.map { it.copy(events = it.events.toList()) },
             activeTrackIndex = index,
+            tempoChanges = tempoChanges.toList(),
         )
     }
 
@@ -546,6 +547,10 @@ fun ScoreForgeComposerScreen(
         tracks.clear()
         tracks.addAll(restoredTracks)
         activeTrackIndex = state.activeTrackIndex.coerceIn(0, tracks.lastIndex)
+        state.tempoChanges?.let {
+            tempoChanges = ScoreTempos.normalize(it)
+            bpm = tempoChanges.first().bpm
+        }
         selectedEventIndex = -1
         mixerGestureHistoryRecorded = false
     }
@@ -1156,6 +1161,33 @@ fun ScoreForgeComposerScreen(
         syncHistoryButtons()
     }
 
+    fun duplicateActiveTrack(muteOriginal: Boolean) {
+        if (tracks.size >= ScoreTracks.MAX_TRACKS) return
+        stopPlayback()
+        stopLiveRecording()
+        cancelNaturalEntryGroup()
+        LiveInstrumentBus.allNotesOff()
+        val index = activeIndex()
+        val updated = ScoreTracks.duplicateTrack(tracks, index, muteOriginal) ?: return
+        recordBeforeScoreEdit()
+        tracks.clear()
+        tracks.addAll(updated)
+        activeTrackIndex = index + 1
+        selectedEventIndex = -1
+        mixerGestureHistoryRecorded = false
+        syncHistoryButtons()
+    }
+
+    fun appendMidiTracks(snapshot: ScoreProjectSnapshot) {
+        stopPlayback()
+        stopLiveRecording()
+        cancelNaturalEntryGroup()
+        LiveInstrumentBus.allNotesOff()
+        recordBeforeScoreEdit()
+        // The transfer snapshot retains existing tracks and project metadata.
+        applyProjectSnapshot(snapshot, clearHistory = false)
+    }
+
     fun renameActiveTrack(name: String) {
         val safeName = name.replace('\t', ' ').replace('\n', ' ').trim().take(80)
         if (safeName.isBlank() || safeName == currentTrack().name) return
@@ -1426,6 +1458,16 @@ fun ScoreForgeComposerScreen(
                     },
                 )
 
+                PlaybackTimeControls(
+                    tempoChanges = tempoChanges,
+                    endBeat = ScoreTracks.endBeat(tracks),
+                    isPlaying = isPlaying,
+                    canPlay = playableNoteCount > 0 && !liveRecordingActive && !comfortTempoCapturing,
+                    canSeek = !liveRecordingActive && !comfortTempoCapturing,
+                    onPlay = ::startPlayback,
+                    onStop = ::stopPlayback,
+                )
+
                 ProjectFileControls(
                     projectName = projectName,
                     activeTrackName = activeTrack.name,
@@ -1435,6 +1477,7 @@ fun ScoreForgeComposerScreen(
                     onClearTrack = ::clearActiveTrack,
                     onRenameProject = ::renameProject,
                     onOpenProject = ::openProject,
+                    onAppendMidiTracks = ::appendMidiTracks,
                 )
 
                 TrackControls(
@@ -1442,6 +1485,7 @@ fun ScoreForgeComposerScreen(
                     activeTrackIndex = safeActiveTrackIndex,
                     onSelectTrack = ::selectTrack,
                     onAddTrack = ::addTrack,
+                    onDuplicateTrack = ::duplicateActiveTrack,
                     onRenameTrack = ::renameActiveTrack,
                     onToggleMute = ::toggleActiveTrackMute,
                     onToggleSolo = ::toggleActiveTrackSolo,

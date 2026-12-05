@@ -29,6 +29,7 @@ fun TrackControls(
     activeTrackIndex: Int,
     onSelectTrack: (Int) -> Unit,
     onAddTrack: () -> Unit,
+    onDuplicateTrack: (Boolean) -> Unit,
     onRenameTrack: (String) -> Unit,
     onToggleMute: () -> Unit,
     onToggleSolo: () -> Unit,
@@ -82,6 +83,20 @@ fun TrackControls(
                 enabled = active != null,
             ) {
                 Text("Rename")
+            }
+
+            ScoreForgeOutlinedButton(
+                onClick = { onDuplicateTrack(false) },
+                enabled = active != null && tracks.size < ScoreTracks.MAX_TRACKS,
+            ) {
+                Text("Duplicate Track")
+            }
+
+            ScoreForgeOutlinedButton(
+                onClick = { onDuplicateTrack(true) },
+                enabled = active != null && tracks.size < ScoreTracks.MAX_TRACKS,
+            ) {
+                Text("Duplicate & Mute Original")
             }
 
             if (active != null) {
