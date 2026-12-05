@@ -8,6 +8,45 @@ import org.junit.Test
 
 class ScoreTiesTest {
     @Test
+    fun importedSizeTieLookupsAvoidCubicTrackScans() {
+        val source = (0 until 700).flatMap { index ->
+            val beat = index * 2f
+            listOf(
+                ScoreNote(60 + index % 12, NoteDuration.QUARTER, beat, tieToNext = true),
+                ScoreNote(60 + index % 12, NoteDuration.QUARTER, beat + 1f),
+            )
+        }
+        // Count indexed reads rather than asserting wall-clock timings in CI.
+        var reads = 0L
+        val events = object : AbstractList<ScoreEvent>() {
+            override val size: Int get() = source.size
+            override fun get(index: Int): ScoreEvent {
+                reads++
+                return source[index]
+            }
+        }
+        for (i in events.indices) {
+            assertEquals(i % 2 == 1, ScoreTies.isContinuation(events, i))
+            if (i % 2 == 0) {
+                assertEquals((i + 2).toFloat(), ScoreTies.chainEndBeat(events, i), 0.001f)
+            }
+        }
+        assertTrue("Too many event reads: $reads", reads < 8L * events.size * events.size)
+    }
+
+    @Test
+    fun duplicateTargetsStillUseFirstMatchingIndex() {
+        val events = listOf(
+            ScoreNote(60, NoteDuration.QUARTER, 0f, tieToNext = true),
+            ScoreNote(60, NoteDuration.QUARTER, 1f),
+            ScoreNote(60, NoteDuration.QUARTER, 1f),
+        )
+        assertEquals(1, ScoreTies.targetIndex(events, 0))
+        assertEquals(0, ScoreTies.incomingTieSourceIndex(events, 1))
+        assertNull(ScoreTies.incomingTieSourceIndex(events, 2))
+    }
+
+    @Test
     fun tieRequiresContiguousSamePitchTarget() {
         val events: List<ScoreEvent> = listOf(
             ScoreNote(60, NoteDuration.QUARTER, startBeat = 0f),
