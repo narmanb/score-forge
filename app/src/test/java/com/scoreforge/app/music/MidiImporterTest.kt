@@ -7,6 +7,110 @@ import org.junit.Test
 import java.io.ByteArrayOutputStream
 
 class MidiImporterTest {
+    private fun importSingleNote(start: Int, duration: Int): MidiImportResult =
+        MidiImporter.import(midiFile(480, listOf(track(
+            varLen(start) + bytes(0x90, 60, 90) +
+                varLen(duration) + bytes(0x80, 60, 0, 0, 0xFF, 0x2F, 0)
+        ))))
+
+    @Test
+    fun importsDottedHalfPlusEighthAsTiedChain() {
+        val result = importSingleNote(0, 1680)
+        val notes = result.snapshot.tracks.single().notes
+        assertEquals(2, notes.size)
+        assertEquals(NoteDuration.HALF, notes[0].duration)
+        assertTrue(notes[0].dotted)
+        assertTrue(notes[0].tieToNext)
+        assertEquals(NoteDuration.EIGHTH, notes[1].duration)
+        assertEquals(3f, notes[1].startBeat, 0.001f)
+        assertFalse(notes[1].tieToNext)
+        assertEquals(3.5f, ScoreTies.chainEndBeat(notes, 0), 0.001f)
+        assertEquals(1, result.importedNoteCount)
+        assertTrue(result.warnings.any { it.contains("tied") })
+    }
+
+    @Test
+    fun splitsLongNotesAtBarlines() {
+        val notes = importSingleNote(1440, 960).snapshot.tracks.single().notes
+        assertEquals(listOf(3f, 4f), notes.map { it.startBeat })
+        assertEquals(listOf(NoteDuration.QUARTER, NoteDuration.QUARTER), notes.map { it.duration })
+        assertEquals(listOf(true, false), notes.map { it.tieToNext })
+    }
+
+    @Test
+    fun importsEightBeatNoteAsTwoTiedWholes() {
+        val notes = importSingleNote(0, 3840).snapshot.tracks.single().notes
+        assertEquals(listOf(0f, 4f), notes.map { it.startBeat })
+        assertEquals(listOf(NoteDuration.WHOLE, NoteDuration.WHOLE), notes.map { it.duration })
+        assertEquals(listOf(true, false), notes.map { it.tieToNext })
+        assertEquals(8f, ScoreTies.chainEndBeat(notes, 0), 0.001f)
+    }
+
+    @Test
+    fun keepsRepresentableLengthsAsSingleNotes() {
+        val note = importSingleNote(0, 480).snapshot.tracks.single().notes.single()
+        assertEquals(NoteDuration.QUARTER, note.duration)
+        assertFalse(note.tieToNext)
+    }
+
+    @Test
+    fun backToBackSamePitchNotesStaySeparate() {
+        val midi = midiFile(480, listOf(track(
+            bytes(0, 0x90, 60, 90) + varLen(1200) +
+                bytes(0x80, 60, 0, 0, 0x90, 60, 90) + varLen(1200) +
+                bytes(0x80, 60, 0, 0, 0xFF, 0x2F, 0)
+        )))
+        val result = MidiImporter.import(midi)
+        val notes = result.snapshot.tracks.single().notes
+        val second = notes.indexOfFirst { it.startBeat == 2.5f }
+        assertTrue(second > 0)
+        assertFalse(notes[second - 1].tieToNext)
+        assertFalse(ScoreTies.isContinuation(notes, second))
+        assertEquals(2, result.importedNoteCount)
+        assertEquals(5f, ScoreTies.chainEndBeat(notes, second), 0.001f)
+    }
+
+    @Test
+    fun overlappingSamePitchNotesAreTrimmed() {
+        val midi = midiFile(480, listOf(track(
+            bytes(0, 0x90, 60, 90) + varLen(480) +
+                bytes(0x90, 60, 80) + varLen(480) +
+                bytes(0x80, 60, 0) + varLen(480) +
+                bytes(0x80, 60, 0, 0, 0xFF, 0x2F, 0)
+        )))
+        val result = MidiImporter.import(midi)
+        val notes = result.snapshot.tracks.single().notes
+        assertEquals(2, notes.size)
+        assertEquals(1f, ScoreTies.chainEndBeat(notes, 0), 0.001f)
+        assertEquals(1f, notes[1].startBeat, 0.001f)
+        assertFalse(notes[0].tieToNext)
+        assertTrue(result.warnings.any { it.contains("shortened") })
+    }
+
+    @Test
+    fun tiedImportRoundTripsThroughMidiExport() {
+        val exported = MidiExporter.export(importSingleNote(0, 1680).snapshot)
+        assertEquals(1, exported.exportedNoteCount)
+        val result = MidiImporter.import(exported.bytes)
+        assertEquals(1, result.importedNoteCount)
+        val notes = result.snapshot.tracks.single().notes
+        assertEquals(3.5f, ScoreTies.chainEndBeat(notes, 0), 0.001f)
+    }
+
+    @Test
+    fun simultaneousSamePitchNotesKeepLongestAndReportDrop() {
+        val midi = midiFile(480, listOf(track(
+            bytes(0, 0x90, 60, 90, 0, 0x90, 60, 80) +
+                varLen(480) + bytes(0x80, 60, 0) +
+                varLen(480) + bytes(0x80, 60, 0, 0, 0xFF, 0x2F, 0)
+        )))
+        val result = MidiImporter.import(midi)
+        assertEquals(1, result.importedNoteCount)
+        val notes = result.snapshot.tracks.single().notes
+        assertEquals(2f, ScoreTies.chainEndBeat(notes, 0), 0.001f)
+        assertTrue(result.warnings.any { it.contains("dropped") })
+    }
+
     @Test
     fun importsTempoNotesVelocityAndProgram() {
         val midi = midiFile(
