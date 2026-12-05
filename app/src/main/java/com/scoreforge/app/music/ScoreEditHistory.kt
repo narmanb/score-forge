@@ -12,6 +12,7 @@ data class ScoreEditState(
         )
     ),
     val activeTrackIndex: Int = 0,
+    val tempoChanges: List<ScoreTempoChange>? = null,
 ) {
     fun frozen(): ScoreEditState {
         val safeTracks = tracks.ifEmpty {
@@ -31,6 +32,7 @@ data class ScoreEditState(
             cursorBeat = active.cursorBeat,
             tracks = safeTracks,
             activeTrackIndex = safeIndex,
+            tempoChanges = tempoChanges?.toList(),
         )
     }
 }
