@@ -320,6 +320,7 @@ fun ScoreForgeComposerScreen(
             cursorBeat = current.cursorBeat,
             tracks = tracks.map { it.copy(events = it.events.toList()) },
             activeTrackIndex = index,
+            tempoChanges = tempoChanges.toList(),
         )
     }
 
@@ -546,6 +547,10 @@ fun ScoreForgeComposerScreen(
         tracks.clear()
         tracks.addAll(restoredTracks)
         activeTrackIndex = state.activeTrackIndex.coerceIn(0, tracks.lastIndex)
+        state.tempoChanges?.let {
+            tempoChanges = ScoreTempos.normalize(it)
+            bpm = tempoChanges.first().bpm
+        }
         selectedEventIndex = -1
         mixerGestureHistoryRecorded = false
     }
@@ -1173,6 +1178,16 @@ fun ScoreForgeComposerScreen(
         syncHistoryButtons()
     }
 
+    fun appendMidiTracks(snapshot: ScoreProjectSnapshot) {
+        stopPlayback()
+        stopLiveRecording()
+        cancelNaturalEntryGroup()
+        LiveInstrumentBus.allNotesOff()
+        recordBeforeScoreEdit()
+        // The transfer snapshot retains existing tracks and project metadata.
+        applyProjectSnapshot(snapshot, clearHistory = false)
+    }
+
     fun renameActiveTrack(name: String) {
         val safeName = name.replace('\t', ' ').replace('\n', ' ').trim().take(80)
         if (safeName.isBlank() || safeName == currentTrack().name) return
@@ -1452,6 +1467,7 @@ fun ScoreForgeComposerScreen(
                     onClearTrack = ::clearActiveTrack,
                     onRenameProject = ::renameProject,
                     onOpenProject = ::openProject,
+                    onAppendMidiTracks = ::appendMidiTracks,
                 )
 
                 TrackControls(
