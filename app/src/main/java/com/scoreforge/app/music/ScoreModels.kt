@@ -209,7 +209,20 @@ data class ScoreNote(
     override val dotted: Boolean = false,
     val tieToNext: Boolean = false,
     val articulation: NoteArticulation = NoteArticulation.NORMAL,
-) : ScoreEvent
+    val eighthTripletSlot: Int? = null,
+) : ScoreEvent {
+    private val validEighthTriplet: Boolean
+        get() = duration == NoteDuration.EIGHTH && !dotted &&
+            eighthTripletSlot?.let { it in 0..2 && startBeat + .001f >= it * ScoreEighthTriplets.SLOT_BEATS } == true
+
+    val eighthTripletGroupStart: Float?
+        get() = eighthTripletSlot?.takeIf { validEighthTriplet }?.let {
+            startBeat - it * ScoreEighthTriplets.SLOT_BEATS
+        }
+
+    override val effectiveBeats: Float
+        get() = if (validEighthTriplet) ScoreEighthTriplets.SLOT_BEATS else duration.effectiveBeats(dotted)
+}
 
 data class ScoreRest(
     override val duration: NoteDuration,

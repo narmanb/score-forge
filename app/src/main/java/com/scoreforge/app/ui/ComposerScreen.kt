@@ -60,6 +60,7 @@ import com.scoreforge.app.music.PitchNames
 import com.scoreforge.app.music.ScoreClef
 import com.scoreforge.app.music.ScoreClefMode
 import com.scoreforge.app.music.ScoreClefs
+import com.scoreforge.app.music.ScoreEighthTriplets
 import com.scoreforge.app.music.ScoreEditHistory
 import com.scoreforge.app.music.ScoreEditState
 import com.scoreforge.app.music.ScoreKeySignatures
@@ -1110,7 +1111,11 @@ fun ScoreForgeComposerScreen(
         val track = currentTrack()
         val note = track.events.getOrNull(eventIndex) as? ScoreNote ?: return
         val updatedEvents = track.events.toMutableList().apply {
-            this[eventIndex] = note.copy(midiPitch = pitch, startBeat = startBeat)
+            this[eventIndex] = note.copy(
+                midiPitch = pitch,
+                startBeat = startBeat,
+                eighthTripletSlot = ScoreEighthTriplets.slotAtNewStart(note, startBeat),
+            )
         }
         replaceActiveTrack {
             it.copy(

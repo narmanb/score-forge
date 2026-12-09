@@ -38,6 +38,7 @@ import com.scoreforge.app.audio.ScoreTransportBus
 import com.scoreforge.app.music.NoteDuration
 import com.scoreforge.app.music.PitchNames
 import com.scoreforge.app.music.ScoreEvent
+import com.scoreforge.app.music.ScoreEighthTriplets
 import com.scoreforge.app.music.ScoreNote
 import com.scoreforge.app.music.ScoreTimeSignature
 import com.scoreforge.app.music.ScoreTimeSignatures
@@ -236,13 +237,12 @@ fun PianoRollEditor(
                                 )
                                 val latestStart =
                                     (contentBeats - note.effectiveBeats).coerceAtLeast(0f)
-                                val startBeat = ScoreTimeline.quantizeBeat(
-                                    PianoRollMapping.beatAtX(
-                                        change.position.x,
-                                        contentBeats,
-                                        size.width.toFloat(),
-                                    )
-                                ).coerceIn(0f, latestStart)
+                                val rawBeat = PianoRollMapping.beatAtX(
+                                    change.position.x,
+                                    contentBeats,
+                                    size.width.toFloat(),
+                                )
+                                val startBeat = ScoreEighthTriplets.snapNoteStart(note, rawBeat, latestStart)
                                 onMoveNote(draggingEventIndex, pitch, startBeat)
                                 change.consume()
                             }
