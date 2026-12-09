@@ -46,6 +46,8 @@ import com.scoreforge.app.ExternalOpenRequest
 import com.scoreforge.app.audio.LiveInstrumentBus
 import com.scoreforge.app.audio.ScoreForgeAudioSession
 import com.scoreforge.app.audio.ScoreTransportBus
+import com.scoreforge.app.audio.SoundFontRepository
+import com.scoreforge.app.composition.ComposerScore
 import com.scoreforge.app.music.ComfortTempo
 import com.scoreforge.app.music.HoldDurationMode
 import com.scoreforge.app.music.HoldDurationTiming
@@ -131,6 +133,8 @@ fun ScoreForgeComposerScreen(
     val playback = remember { ScoreForgeAudioSession.playbackEngine }
     val soundFontEngine = remember { ScoreForgeAudioSession.soundFontEngine }
     val editHistory = remember { ScoreEditHistory() }
+    var workspaceProject by remember { mutableStateOf<ScoreProjectSnapshot?>(null) }
+    var workspaceEventIndex by remember { mutableIntStateOf(-1) }
     val naturalHeldInputs = remember { mutableMapOf<Int, NaturalHeldInput>() }
     val holdHeldInputs = remember { mutableMapOf<Int, HoldHeldInput>() }
     val liveHeldInputs = remember { mutableMapOf<Int, LiveHeldInput>() }
@@ -756,6 +760,7 @@ fun ScoreForgeComposerScreen(
     }
 
     fun openProject(snapshot: ScoreProjectSnapshot) {
+        workspaceProject = null
         stopPlayback()
         stopLiveRecording()
         cancelNaturalEntryGroup()
@@ -1391,6 +1396,39 @@ fun ScoreForgeComposerScreen(
     }
 
     MaterialTheme(colorScheme = darkColorScheme()) {
+        workspaceProject?.let { project ->
+            val meters = project.effectiveTimeSignatures()
+            val startBeat = ScoreTimeSignatures.measureStartAt(meters, project.cursorBeat)
+            val library = remember(project) { SoundFontRepository.loadActiveSelection(context)?.soundFont }
+            val workspacePresets = remember(project) { soundFontEngine?.presets.orEmpty() }
+            val workspaceDefault = remember(project) { soundFontEngine?.selectedPreset }
+            ComposerWorkspace(
+                snapshot = project,
+                cursorMeasure = ScoreTimeSignatures.measureBoundaries(meters, startBeat).size,
+                selectedEventIndex = workspaceEventIndex,
+                library = library,
+                presets = workspacePresets,
+                defaultPreset = workspaceDefault,
+                onDismiss = { workspaceProject = null },
+                onAccept = { work, candidate, parts, measures, libraryPath ->
+                    val currentLibrary = SoundFontRepository.loadActiveSelection(context)?.soundFont?.localPath
+                    val currentPresets = soundFontEngine?.presets.orEmpty()
+                    if (currentLibrary != libraryPath || parts.any { index ->
+                            val target = work.targets[index]
+                            target.program != null && currentPresets.none { it.bank == target.bank && it.program == target.program }
+                        }
+                    ) {
+                        "The SoundFont changed. Open Composer again with the current instruments."
+                    } else {
+                        val result = ComposerScore.accept(currentProjectSnapshot(), work, candidate, parts, measures)
+                        recordBeforeScoreEdit()
+                        restoreEditState(result)
+                        workspaceProject = null
+                        null
+                    }
+                },
+            )
+        }
         if (settingsOpen) {
             ScoreForgeSettingsScreen(
                 onBack = { settingsOpen = false },
@@ -1452,6 +1490,18 @@ fun ScoreForgeComposerScreen(
                     },
                     onPlay = ::startPlayback,
                     onStop = ::stopPlayback,
+                    composerEnabled = draftLoaded && !liveRecordingActive,
+                    onOpenComposer = {
+                        stopDurationAudition()
+                        stopPlayback()
+                        if (pianoEntryMode == PianoEntryMode.NATURAL) finishNaturalPhraseForStaffBrowse()
+                        if (pianoEntryMode == PianoEntryMode.HOLD) finishHoldGroupForUiBreak()
+                        cancelNaturalEntryGroup()
+                        cancelComfortTempoMeasurement()
+                        LiveInstrumentBus.allNotesOff()
+                        workspaceEventIndex = selectedEventIndex
+                        workspaceProject = currentProjectSnapshot()
+                    },
                     onOpenSettings = {
                         stopDurationAudition()
                         settingsOpen = true
@@ -1828,6 +1878,8 @@ private fun HeaderBar(
     onPlay: () -> Unit,
     onStop: () -> Unit,
     onOpenSettings: () -> Unit,
+    composerEnabled: Boolean,
+    onOpenComposer: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -1839,6 +1891,7 @@ private fun HeaderBar(
         horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         SettingsLaunchButton(onClick = onOpenSettings)
+        ScoreForgeOutlinedButton(onClick = onOpenComposer, enabled = composerEnabled) { Text("Composer") }
 
         Column {
             Text("Score Forge", style = MaterialTheme.typography.titleLarge, color = Color.White)

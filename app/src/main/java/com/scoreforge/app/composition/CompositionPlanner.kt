@@ -1,0 +1,70 @@
+package com.scoreforge.app.composition
+
+import kotlin.math.roundToInt
+import kotlin.random.Random
+
+internal object CompositionPlanner {
+    private val contours = listOf(
+        listOf(0, 2, 1, 0), listOf(0, 1, 3, 2), listOf(0, -2, -1, 1),
+        listOf(0, 0, 2, 1), listOf(0, 3, 2, 1), listOf(0, 1, -1, 0),
+    )
+
+    fun plan(input: ComposerInput, context: ComposerContext, random: Random): CompositionPlan {
+        val settings = input.settings
+        val count = input.bars.size
+        val form = if (settings.form == ComposerForm.CUSTOM) settings.customSections else settings.form.sections
+        val supportedCount = if (count < form.size * 2 && settings.form != ComposerForm.CUSTOM) {
+            (count / 2).coerceIn(1, form.size)
+        } else minOf(count, form.size)
+        val themes = if (supportedCount in 2 until form.size && settings.form in
+            setOf(ComposerForm.ARC, ComposerForm.TERNARY, ComposerForm.RONDO, ComposerForm.LOOP)
+        ) form.take(supportedCount - 1) + form.last() else form.take(supportedCount)
+        val occurrences = mutableMapOf<String, Int>()
+        val sections = themes.mapIndexed { index, theme ->
+            val start = (count * index.toFloat() / themes.size).roundToInt()
+            val end = (count * (index + 1f) / themes.size).roundToInt()
+            val energy = when (settings.form) {
+                ComposerForm.AMBIENT -> .24f + index.toFloat() / themes.size * .29f
+                ComposerForm.VERSE_CHORUS -> if (theme == "Chorus") .85f else .39f
+                ComposerForm.VARIATIONS, ComposerForm.THROUGH -> .30f + index.toFloat() / themes.size * .62f
+                else -> when {
+                    themes.size == 1 -> .52f
+                    index == 0 -> .32f
+                    index == themes.lastIndex && theme == themes.first() -> .43f
+                    else -> .48f + .40f * index / (themes.size - 1)
+                }
+            }
+            val occurrence = occurrences.merge(theme, 1, Int::plus) ?: 1
+            ComposerSection(theme, start, end, (energy + settings.energy() * .35f).coerceIn(.1f, .98f), occurrence)
+        }
+        val motives = mutableMapOf<String, Motif>()
+        val phrases = buildList {
+            for (section in sections) {
+                val motif = motives.getOrPut(section.theme) {
+                    context.motif?.takeIf { section == sections.first() && settings.similarity >= .50f }
+                        ?: Motif(
+                            degrees = contours.random(random),
+                            syncopated = random.nextFloat() < settings.style.density * .65f,
+                            pickup = random.nextFloat() < (.20f + settings.style.density * .3f),
+                        )
+                }
+                val span = section.end - section.start
+                val phraseCount = ((span + settings.phraseBars / 2) / settings.phraseBars).coerceAtLeast(1)
+                for (index in 0 until phraseCount) {
+                    val start = section.start + span * index / phraseCount
+                    val end = section.start + span * (index + 1) / phraseCount
+                    val cadence = when {
+                        end == count && settings.form == ComposerForm.LOOP -> Cadence.LOOP
+                        end == count -> if (settings.style.functional >= .48f) Cadence.AUTHENTIC else Cadence.PLAGAL
+                        end == section.end && section.occurrence > 1 -> Cadence.PLAGAL
+                        end == section.end -> if (settings.style.functional >= .60f) Cadence.HALF else Cadence.OPEN
+                        index % 2 == 0 -> Cadence.OPEN
+                        else -> Cadence.PLAGAL
+                    }
+                    add(ComposerPhrase(start, end, section, cadence, motif, (index + section.occurrence - 1) % 5))
+                }
+            }
+        }
+        return CompositionPlan(sections, phrases)
+    }
+}

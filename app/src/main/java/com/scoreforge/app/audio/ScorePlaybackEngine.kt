@@ -25,7 +25,7 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.sin
 
-class ScorePlaybackEngine {
+class ScorePlaybackEngine(private val transport: ScoreTransportBus? = ScoreTransportBus) {
     private val sampleRate = 44_100
 
     companion object {
@@ -120,8 +120,8 @@ class ScorePlaybackEngine {
             playableTracks.maxOfOrNull { ScoreTimeline.endBeat(it.events) } ?: 0f,
             throughBeat.coerceAtLeast(0f),
         )
-        val startBeat = ScoreTransportBus.requestedStartBeat(safeThroughBeat)
-        ScoreTransportBus.begin(startBeat, safeThroughBeat)
+        val startBeat = transport?.requestedStartBeat(safeThroughBeat) ?: 0f
+        transport?.begin(startBeat, safeThroughBeat)
 
         if (
             soundFontEngine?.hasSoundFont == true &&
@@ -156,7 +156,10 @@ class ScorePlaybackEngine {
                 )
             }
             if (myGeneration != generation || rendered.pcm.isEmpty()) {
-                if (myGeneration == generation) ScoreTransportBus.stop()
+                if (myGeneration == generation) {
+                    transport?.stop()
+                    mainHandler.post { if (myGeneration == generation) onFinished() }
+                }
                 return@thread
             }
 
@@ -193,7 +196,7 @@ class ScorePlaybackEngine {
                     if (elapsedMs >= durationMs) break
                     val absoluteSeconds = startSeconds + elapsedMs / 1000.0
                     val beat = ScoreTempos.beatAtSeconds(safeTempos, absoluteSeconds)
-                    ScoreTransportBus.progress(beat.coerceAtMost(safeThroughBeat))
+                    transport?.progress(beat.coerceAtMost(safeThroughBeat))
                     Thread.sleep(16L)
                 }
             } catch (_: InterruptedException) {
@@ -201,7 +204,7 @@ class ScorePlaybackEngine {
             }
 
             if (myGeneration == generation) {
-                ScoreTransportBus.finish(safeThroughBeat)
+                transport?.finish(safeThroughBeat)
                 releaseTrack(track)
                 activeTrack = null
                 mainHandler.post(onFinished)
@@ -242,7 +245,7 @@ class ScorePlaybackEngine {
         generation++
         activeTrack?.let(::releaseTrack)
         activeTrack = null
-        ScoreTransportBus.stop()
+        transport?.stop()
     }
 
     fun release() = stop()
@@ -283,7 +286,7 @@ class ScorePlaybackEngine {
         onFinished: () -> Unit,
     ) {
         val soundFont = soundFontEngine ?: run {
-            ScoreTransportBus.stop()
+            transport?.stop()
             mainHandler.post(onFinished)
             return
         }
@@ -313,7 +316,7 @@ class ScorePlaybackEngine {
                 if (myGeneration != generation) return@thread
                 if (!soundFont.prepareStreamingTracks(playableTracks)) {
                     if (myGeneration == generation) {
-                        ScoreTransportBus.stop()
+                        transport?.stop()
                         mainHandler.post(onFinished)
                     }
                     return@thread
@@ -370,7 +373,7 @@ class ScorePlaybackEngine {
                         safeTempos,
                         startSeconds + playedFrames.toDouble() / sampleRate.toDouble(),
                     )
-                    ScoreTransportBus.progress(beat.coerceAtMost(throughBeat))
+                    transport?.progress(beat.coerceAtMost(throughBeat))
                 }
 
                 if (myGeneration == generation && !failed) {
@@ -385,22 +388,22 @@ class ScorePlaybackEngine {
                             safeTempos,
                             startSeconds + playedFrames.toDouble() / sampleRate.toDouble(),
                         )
-                        ScoreTransportBus.progress(beat.coerceAtMost(throughBeat))
+                        transport?.progress(beat.coerceAtMost(throughBeat))
                         Thread.sleep(16L)
                     }
                     if (myGeneration == generation) {
-                        ScoreTransportBus.finish(throughBeat)
+                        transport?.finish(throughBeat)
                         mainHandler.post(onFinished)
                     }
                 } else if (myGeneration == generation) {
-                    ScoreTransportBus.stop()
+                    transport?.stop()
                     mainHandler.post(onFinished)
                 }
             } catch (_: InterruptedException) {
                 // Stop/restart invalidates the generation and cleanup happens below.
             } catch (_: IllegalStateException) {
                 if (myGeneration == generation) {
-                    ScoreTransportBus.stop()
+                    transport?.stop()
                     mainHandler.post(onFinished)
                 }
             } finally {
