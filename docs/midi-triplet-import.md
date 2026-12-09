@@ -1,14 +1,13 @@
-# Eighth-note triplets on MIDI import
+# Eighth-note and quarter-note triplets on MIDI import
 
-Score Forge recognizes complete eighth-note triplet groups when three attacks in the same track and channel fit thirds of a beat substantially better than the straight grid. Each recognized note occupies a third of a quarter-note beat. The staff groups the written eighth notes under a bracket marked **3**. Straight subdivisions and two-note swing figures keep their existing import behavior.
+Score Forge detects groups of three eighth-note attacks in one beat and groups of three quarter-note attacks in two beats. For groups with two attacks, the importer checks both their timing and note lengths before treating the empty slot as a triplet rest. The staff draws a **3** bracket above or below the group and uses a rest of the corresponding written duration. Straight subdivisions and ordinary swing keep their existing import behavior.
 
-Triplet slots are written as an optional field in the Score Forge note record. Older projects still open, and newly imported triplets survive save and reopen, measure copy and paste, MIDI export and reimport. The staff and piano-roll editors move imported triplet notes in thirds of a beat.
+Triplet slots use the existing optional field in the Score Forge note record. The written duration tells Score Forge the length of each slot. Earlier eighth-note triplets still open. Tests cover exact playback duration, project save and reopen, MIDI export and reimport, measure copy and paste, and moving a note in the staff or piano roll.
 
 ## Verified with The Landing
 
-- The submitted MIDI imported all 858 attacks. Its first eight measures contain 23 complete groups in the PDF and 69 recognized triplet notes in the imported score.
-- The opening positions in the importer are 0, ⅓ and ⅔ beats. The original importer placed them at 0, ¼ and ¾ beats.
-- Score Forge project round trip preserves the note data. Exporting and reimporting MIDI keeps all 858 attacks and 69 triplet notes.
-- The Android debug build and all 274 unit tests passed. The tests exercise mixed voices, swing, straight sixteenths, compound meter, overlap detection, edit placement and persisted timing. Interactive Android display and listening remain to be checked.
+- The submitted MIDI imported all 858 attacks. The opening eight measures contain 23 complete triplet groups, with 69 notes recognized by the importer.
+- The opening positions are 0, ⅓ and ⅔ beats. The original importer placed them at 0, ¼ and ¾ beats.
+- The Score Forge project round trip preserved the note data. Exporting and reimporting MIDI kept all 858 attacks and 69 triplet notes.
 
-To hear the updated timing from an older import, import the original MIDI again. Earlier Score Forge projects retain the written timing they were saved with. The importer currently detects complete groups of three written eighths. General tuplet entry and other tuplet ratios are separate notation features.
+To apply the expanded detection to a score imported before this update, open the original MIDI again.

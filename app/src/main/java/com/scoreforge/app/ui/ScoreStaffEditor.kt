@@ -54,7 +54,7 @@ import com.scoreforge.app.music.ScoreAccidental
 import com.scoreforge.app.music.ScoreClef
 import com.scoreforge.app.music.ScoreClefMode
 import com.scoreforge.app.music.ScoreClefs
-import com.scoreforge.app.music.ScoreEighthTriplets
+import com.scoreforge.app.music.ScoreTriplets
 import com.scoreforge.app.music.ScoreEvent
 import com.scoreforge.app.music.ScoreKeySignature
 import com.scoreforge.app.music.ScoreKeySignatures
@@ -122,7 +122,7 @@ fun ScoreStaffEditor(
     val density = LocalDensity.current
     val transport by ScoreTransportBus.state.collectAsState()
     val effectiveClef = remember(events, clefMode) { ScoreClefs.effective(clefMode, events) }
-    val eighthTripletGroups = remember(events) { ScoreEighthTriplets.groups(events) }
+    val tripletGroups = remember(events) { ScoreTriplets.groups(events) }
     val contentBeats = StaffTimelineLayout.contentBeats(
         eventsEndBeat = ScoreTimeline.endBeat(events),
         editCursorBeat = cursorBeat,
@@ -457,7 +457,7 @@ fun ScoreStaffEditor(
 
                                 when (event) {
                                     is ScoreNote -> {
-                                        val movedBeat = ScoreEighthTriplets.snapNoteStart(event, rawBeat, latestStart)
+                                        val movedBeat = ScoreTriplets.snapNoteStart(event, rawBeat, latestStart)
                                         val naturalPitch = pitchFromY(
                                             change.position.y,
                                             geometry,
@@ -674,8 +674,8 @@ fun ScoreStaffEditor(
                         }
                     }
 
-                    for (triplet in eighthTripletGroups) {
-                        drawEighthTriplet(
+                    for (triplet in tripletGroups) {
+                        drawTriplet(
                             triplet, timelineLeftPx, beatWidthPx, geometry, effectiveClef,
                             normalizedKeySignatures, notationGaps,
                         )
@@ -1202,8 +1202,8 @@ private fun DrawScope.drawScoreNote(
     drawArticulationMark(note, x, y, noteWidth, geometry)
 }
 
-private fun DrawScope.drawEighthTriplet(
-    group: ScoreEighthTriplets.Group,
+private fun DrawScope.drawTriplet(
+    group: ScoreTriplets.Group,
     timelineLeftPx: Float,
     pixelsPerBeat: Float,
     geometry: StaffGeometry,
@@ -1223,7 +1223,7 @@ private fun DrawScope.drawEighthTriplet(
     ) + pixelsPerBeat * 0.10f
 
     val first = xAt(group.startBeat) - spacing * 0.20f
-    val last = xAt(group.startBeat + 2 * ScoreEighthTriplets.SLOT_BEATS) + spacing * 0.20f
+    val last = xAt(group.startBeat + 2 * group.slotBeats) + spacing * 0.20f
     val center = (first + last) / 2
     val halfGap = minOf(spacing * 0.33f, (last - first) * 0.25f)
     val hook = if (above) spacing * 0.26f else -spacing * 0.26f
@@ -1244,10 +1244,8 @@ private fun DrawScope.drawEighthTriplet(
     }
 
     // Individual moves or deletions can leave a silent slot in a written triplet.
-    val occupied = group.notes.mapTo(hashSetOf()) { it.eighthTripletSlot }
-    for (slot in 0..2) {
-        if (slot in occupied) continue
-        val rest = ScoreRest(NoteDuration.EIGHTH, group.startBeat + slot * ScoreEighthTriplets.SLOT_BEATS)
+    for (slot in group.restSlots) {
+        val rest = ScoreRest(group.duration, group.startBeat + slot * group.slotBeats)
         drawScoreRest(rest, timelineLeftPx, pixelsPerBeat, geometry, false, notationGaps,
             verticalOffset = if (above) spacing * 0.85f else -spacing * 0.85f)
     }

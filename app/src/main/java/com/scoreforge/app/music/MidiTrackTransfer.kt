@@ -123,7 +123,7 @@ object MidiTrackTransfer {
                             duration = duration,
                             dotted = dotted,
                             tieToNext = true,
-                            eighthTripletSlot = null,
+                            tripletSlot = null,
                         )
                         position += duration.effectiveBeats(dotted)
                     }

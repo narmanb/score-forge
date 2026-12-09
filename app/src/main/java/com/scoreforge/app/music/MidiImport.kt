@@ -205,7 +205,7 @@ object MidiImporter {
             warnings += "Some barlines are off the 1/16-note grid; notes may cross those barlines to preserve their length."
         }
         var quantizedCount = 0
-        var tripletNoteCount = 0
+        val tripletNoteCounts = mutableMapOf<NoteDuration, Int>()
         var tiedCount = 0
         var droppedCount = 0
         var trimmedCount = 0
@@ -214,16 +214,16 @@ object MidiImporter {
             val sourceTrack = group.sourceTracks.first()
             val channel = group.channel
             val state = stateFor(group)
-            val triplets = findEighthTriplets(group.notes, parsed.ticksPerQuarter, boundaries)
+            val triplets = findTriplets(group.notes, parsed.ticksPerQuarter, boundaries)
             val events = group.notes.groupBy { it.pitch }.values.flatMap { samePitch ->
                 val quantized = samePitch.map { raw ->
                     val rawStart = raw.startTick.toFloat() / parsed.ticksPerQuarter
                     val rawEnd = raw.endTick.toFloat() / parsed.ticksPerQuarter
                     val triplet = triplets[raw]
                     if (triplet != null) {
-                        val start = triplet.groupStart + triplet.slot * ScoreEighthTriplets.SLOT_BEATS
-                        val end = triplet.groupStart + (triplet.slot + 1) * ScoreEighthTriplets.SLOT_BEATS
-                        QuantizedNote(raw, start, end, triplet.slot)
+                        val slotBeats = ScoreTriplets.slotBeats(triplet.duration)
+                        val start = triplet.groupStart + triplet.slot * slotBeats
+                        QuantizedNote(raw, start, start + slotBeats, triplet)
                     } else {
                         val start = ScoreTimeline.quantizeBeat(rawStart)
                         val end = maxOf(start + 0.25f, ScoreTimeline.quantizeBeat(rawEnd))
@@ -248,16 +248,17 @@ object MidiImporter {
                         return@flatMapIndexed emptyList<ScoreNote>()
                     }
                     val raw = note.raw
-                    if (note.eighthTripletSlot != null && abs(end - note.end) <= 0.001f) {
-                        tripletNoteCount += 1
+                    val triplet = note.triplet
+                    if (triplet != null && abs(end - note.end) <= 0.001f) {
+                        tripletNoteCounts.merge(triplet.duration, 1, Int::plus)
                         importedNoteCount += 1
                         return@flatMapIndexed listOf(
                             ScoreNote(
                                 midiPitch = raw.pitch.coerceIn(0, 127),
-                                duration = NoteDuration.EIGHTH,
+                                duration = triplet.duration,
                                 startBeat = note.start,
                                 velocity = raw.velocity.coerceIn(1, 127),
-                                eighthTripletSlot = note.eighthTripletSlot,
+                                tripletSlot = triplet.slot,
                             ),
                         )
                     }
@@ -331,8 +332,9 @@ object MidiImporter {
             warnings += "$quantizedCount note${if (quantizedCount == 1) " was" else "s were"} quantized to Score Forge's 1/16-note notation grid."
         }
 
-        if (tripletNoteCount > 0) {
-            warnings += "Imported $tripletNoteCount notes as eighth-note triplets."
+        for ((duration, count) in tripletNoteCounts.toSortedMap()) {
+            val unit = if (duration == NoteDuration.QUARTER) "quarter" else "eighth"
+            warnings += "Imported $count notes as $unit-note triplets."
         }
         if (tiedCount > 0) warnings += "$tiedCount note(s) were written as tied notes to keep their exact length."
         if (droppedCount > 0) warnings += "$droppedCount overlapping or duplicate same-pitch note(s) were dropped."
@@ -437,70 +439,92 @@ object MidiImporter {
         val raw: RawNote,
         val start: Float,
         val end: Float,
-        val eighthTripletSlot: Int? = null,
+        val triplet: TripletPlacement? = null,
     )
 
-    private data class TripletPlacement(val groupStart: Float, val slot: Int)
-    private data class TripletAttack(val note: RawNote, val slot: Int, val error: Float, val straightError: Float)
-    private data class TripletGroup(val start: Float, val attacks: List<TripletAttack>, val evidence: Float)
+    private data class TripletPlacement(val groupStart: Float, val slot: Int, val duration: NoteDuration)
+    private data class TripletAttack(
+        val note: RawNote,
+        val slot: Int,
+        val error: Float,
+        val straightError: Float,
+        val length: Float,
+    )
+    private data class TripletGroup(
+        val start: Float,
+        val duration: NoteDuration,
+        val attacks: List<TripletAttack>,
+        val occupiedSlots: Int,
+        val evidence: Float,
+    )
 
-    /** Recognize complete ternary beats using the onset evidence from one MIDI track/channel. */
-    private fun findEighthTriplets(
+    /** MIDI encodes attacks and releases. Infer a rest from a well-supported empty slot. */
+    private fun findTriplets(
         notes: List<RawNote>,
         ticksPerQuarter: Int,
         barlines: List<Float>,
     ): Map<RawNote, TripletPlacement> {
         val onsetTolerance = 0.06f
-        val startPhases = listOf(0f, 0.5f)
-        val slotBeats = ScoreEighthTriplets.SLOT_BEATS
-        val groups = mutableMapOf<Float, MutableList<TripletAttack>>()
-        for (note in notes) {
-            val length = (note.endTick - note.startTick).toFloat() / ticksPerQuarter
-            if (length !in 0.14f..0.43f) continue
-            val start = note.startTick.toFloat() / ticksPerQuarter
-            val closestBarline = barlines.binarySearch(start + onsetTolerance)
-            val measure = if (closestBarline >= 0) closestBarline else -closestBarline - 2
-            val measureStart = barlines.getOrNull(measure) ?: continue
-            val measureEnd = barlines.getOrNull(measure + 1) ?: continue
-            val straightError = abs(start - ScoreTimeline.quantizeBeat(start))
-
-            // A triplet of written eighths can start on a beat or half a beat.
-            for (phase in startPhases) {
-                val slotIndex = ((start - measureStart - phase) / slotBeats).roundToInt()
-                if (slotIndex < 0) continue
-                val groupStart = measureStart + phase + slotIndex / 3
-                if (groupStart + 1f > measureEnd + 0.001f) continue
-                val slot = slotIndex % 3
-                val error = abs(start - (groupStart + slot * slotBeats))
-                if (error <= onsetTolerance) {
-                    groups.getOrPut(groupStart) { mutableListOf() } += TripletAttack(note, slot, error, straightError)
+        val candidates = ScoreTriplets.writtenDurations.flatMap { duration ->
+            val slotBeats = ScoreTriplets.slotBeats(duration)
+            val groupBeats = slotBeats * 3
+            val lengthRange = if (duration == NoteDuration.EIGHTH) 0.14f..0.43f else 0.44f..0.83f
+            val groups = mutableMapOf<Float, MutableList<TripletAttack>>()
+            for (note in notes) {
+                val length = (note.endTick - note.startTick).toFloat() / ticksPerQuarter
+                if (length !in lengthRange) continue
+                val start = note.startTick.toFloat() / ticksPerQuarter
+                val closestBarline = barlines.binarySearch(start + onsetTolerance)
+                val measure = if (closestBarline >= 0) closestBarline else -closestBarline - 2
+                val measureStart = barlines.getOrNull(measure) ?: continue
+                val measureEnd = barlines.getOrNull(measure + 1) ?: continue
+                val straightError = abs(start - ScoreTimeline.quantizeBeat(start))
+                for (slot in 0..2) {
+                    val groupStart = measureStart + ((start - measureStart - slot * slotBeats) * 2).roundToInt() * .5f
+                    if (groupStart < measureStart || groupStart + groupBeats > measureEnd + .001f) continue
+                    val error = abs(start - (groupStart + slot * slotBeats))
+                    if (error <= onsetTolerance) {
+                        groups.getOrPut(groupStart) { mutableListOf() } +=
+                            TripletAttack(note, slot, error, straightError, length)
+                    }
                 }
             }
-        }
-
-        val candidates = groups.mapNotNull { (start, attacks) ->
-            val bySlot = attacks.groupBy(TripletAttack::slot)
-            if (bySlot.size != 3) return@mapNotNull null
-            val evidence = (1..2).sumOf { slot ->
-                val nearest = bySlot.getValue(slot).minBy(TripletAttack::error)
-                (nearest.straightError - nearest.error).toDouble()
-            }.toFloat()
-            // Swing has two slots. Humanized straight notes must favor the triplet grid jointly.
-            if (evidence < 0.025f) null else TripletGroup(start, attacks, evidence)
-        }.sortedWith(compareByDescending<TripletGroup> { it.evidence }.thenBy { it.start })
+            groups.mapNotNull { (start, attacks) ->
+                val bySlot = attacks.groupBy(TripletAttack::slot)
+                if (bySlot.size < 2) return@mapNotNull null
+                val representatives = bySlot.values.map { slot -> slot.minBy(TripletAttack::error) }
+                val evidence = representatives.filter { it.slot != 0 }.sumOf {
+                    (it.straightError - it.error).toDouble()
+                }.toFloat()
+                // A complete triplet tolerates articulation and humanization. With one missing
+                // slot, look for near-full slot lengths and a convincing departure from straight time.
+                if (bySlot.size == 2 && (evidence < .045f || attacks.any {
+                        it.error > .04f || it.length !in (slotBeats * .76f)..(slotBeats * 1.10f)
+                    })
+                ) return@mapNotNull null
+                if (evidence < .025f) return@mapNotNull null
+                TripletGroup(start, duration, attacks, bySlot.size, evidence)
+            }
+        }.sortedWith(compareByDescending<TripletGroup> { it.occupiedSlots }
+            .thenByDescending { it.evidence }.thenBy { it.start })
 
         if (candidates.isEmpty()) return emptyMap()
-        val byPitch = notes.groupBy(RawNote::pitch).mapValues { (_, samePitch) -> samePitch.sortedBy(RawNote::startTick) }
-        val chosen = java.util.TreeSet<Float>()
+        val byPitch = notes.groupBy(RawNote::pitch)
+            .mapValues { (_, samePitch) -> samePitch.sortedBy(RawNote::startTick) }
+        val chosenByDuration = ScoreTriplets.writtenDurations.associateWith { java.util.TreeSet<Float>() }
         val result = mutableMapOf<RawNote, TripletPlacement>()
         for (group in candidates) {
             val start = group.start
-            if (chosen.floor(start)?.let { start - it < 0.999f } == true ||
-                chosen.ceiling(start)?.let { it - start < 0.999f } == true
+            val groupBeats = ScoreTriplets.slotBeats(group.duration) * 3
+            val chosen = chosenByDuration.getValue(group.duration)
+            if (chosen.floor(start)?.let { start - it < groupBeats - .001f } == true ||
+                chosen.ceiling(start)?.let { it - start < groupBeats - .001f } == true
             ) continue
             if (conflictsWithStraightAttack(group, byPitch, ticksPerQuarter)) continue
             chosen += start
-            for (attack in group.attacks) result[attack.note] = TripletPlacement(start, attack.slot)
+            for (attack in group.attacks) {
+                result[attack.note] = TripletPlacement(start, attack.slot, group.duration)
+            }
         }
         return result
     }
@@ -512,8 +536,9 @@ object MidiImporter {
         ticksPerQuarter: Int,
     ): Boolean {
         val ownNotes = group.attacks.mapTo(hashSetOf(), TripletAttack::note)
+        val slotBeats = ScoreTriplets.slotBeats(group.duration)
         for (attack in group.attacks) {
-            val beat = group.start + attack.slot * ScoreEighthTriplets.SLOT_BEATS
+            val beat = group.start + attack.slot * slotBeats
             val earliestTick = ((beat - 0.4f) * ticksPerQuarter).toLong()
             val samePitch = byPitch.getValue(attack.note.pitch)
             val found = samePitch.binarySearchBy(earliestTick) { it.startTick }
@@ -521,10 +546,10 @@ object MidiImporter {
             while (index < samePitch.size) {
                 val other = samePitch[index++]
                 val raw = other.startTick.toFloat() / ticksPerQuarter
-                if (raw > beat + ScoreEighthTriplets.SLOT_BEATS + 0.13f) break
+                if (raw > beat + slotBeats + 0.13f) break
                 if (other in ownNotes) continue
                 val straight = ScoreTimeline.quantizeBeat(raw)
-                if (straight > beat - 0.249f && straight < beat + ScoreEighthTriplets.SLOT_BEATS - 0.001f) {
+                if (straight > beat - 0.249f && straight < beat + slotBeats - 0.001f) {
                     return true
                 }
             }

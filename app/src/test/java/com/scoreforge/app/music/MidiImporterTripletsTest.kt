@@ -21,11 +21,11 @@ class MidiImporterTripletsTest {
         )
         val result = MidiImporter.import(source)
         val notes = result.snapshot.tracks.single().notes
-        val triplets = notes.filter { it.eighthTripletGroupStart != null }
+        val triplets = notes.filter { it.tripletGroupStart != null }
         assertEquals(6, result.importedNoteCount)
         assertTripletOf(triplets, 0f)
         val upper = notes.first { it.midiPitch == 76 }
-        assertNull(upper.eighthTripletSlot)
+        assertNull(upper.tripletSlot)
         assertEquals(2f, upper.effectiveBeats, .0001f)
         assertTrue(result.warnings.any { it.contains("Imported 3 notes as eighth-note triplets") })
 
@@ -45,7 +45,7 @@ class MidiImporterTripletsTest {
         val notes = MidiImporter.import(source).snapshot.tracks.single().notes
         assertEquals(9, notes.size)
         assertEquals(listOf(0f, .25f, .5f, .75f), notes.take(4).map { it.startBeat })
-        assertFalse(notes.take(6).any { it.eighthTripletSlot != null })
+        assertFalse(notes.take(6).any { it.tripletSlot != null })
         assertTripletOf(notes.drop(6), 2f)
     }
 
@@ -57,8 +57,60 @@ class MidiImporterTripletsTest {
             meter = 6 to 8,
         )
         val notes = MidiImporter.import(source).snapshot.tracks.single().notes
-        assertFalse(notes.take(3).any { it.eighthTripletSlot != null })
+        assertFalse(notes.take(3).any { it.tripletSlot != null })
         assertTripletOf(notes.drop(3), 1.5f)
+    }
+
+    @Test
+    fun importsAnEighthTripletRestWithStraightQuartersInTheSameTrack() {
+        val source = midi(
+            Attack(48, 0, 960), Attack(73, 320, 640), Attack(76, 640, 960),
+            Attack(50, 960, 1920), Attack(75, 960, 1280), Attack(78, 1600, 1920),
+            Attack(52, 1920, 2880), Attack(77, 1920, 2240), Attack(80, 2240, 2560),
+        )
+        val result = MidiImporter.import(source)
+        val notes = result.snapshot.tracks.single().notes
+        val groups = ScoreTriplets.groups(notes)
+        assertEquals(9, result.importedNoteCount)
+        assertEquals(3, groups.size)
+        groups.forEachIndexed { measure, group -> assertEquals(measure.toFloat(), group.startBeat, .0001f) }
+        assertEquals(listOf(listOf(0), listOf(1), listOf(2)), groups.map { it.restSlots })
+        assertTrue(groups.all { it.duration == NoteDuration.EIGHTH })
+        assertTrue(notes.filter { it.midiPitch < 60 }.all { it.tripletSlot == null && it.effectiveBeats == 1f })
+        for (group in groups) for (note in group.notes) {
+            assertEquals(group.startBeat + checkNotNull(note.tripletSlot) / 3f, note.startBeat, .0001f)
+            assertEquals(1f / 3f, note.effectiveBeats, .0001f)
+        }
+    }
+
+    @Test
+    fun quarterTripletsWithAndWithoutRestsKeepTimingThroughExportAndProjectStorage() {
+        val source = midi(
+            Attack(48, 0, 1920), Attack(61, 0, 640), Attack(63, 640, 1280), Attack(65, 1280, 1920),
+            Attack(50, 1920, 2880), Attack(52, 2880, 3840), Attack(62, 2560, 3200), Attack(64, 3200, 3840),
+        )
+        val imported = MidiImporter.import(source)
+        val snapshot = imported.snapshot
+        assertTrue(imported.warnings.any { it.contains("Imported 5 notes as quarter-note triplets") })
+        val notes = snapshot.tracks.single().notes
+        val groups = ScoreTriplets.groups(notes)
+        assertEquals(listOf(0f, 2f), groups.map { it.startBeat })
+        assertEquals(listOf(emptyList<Int>(), listOf(0)), groups.map { it.restSlots })
+        for (group in groups) for (note in group.notes) {
+            assertEquals(NoteDuration.QUARTER, note.duration)
+            assertEquals(group.startBeat + checkNotNull(note.tripletSlot) * 2f / 3f, note.startBeat, .0001f)
+            assertEquals(2f / 3f, note.effectiveBeats, .0001f)
+            assertEquals(note.startBeat + 2f / 3f,
+                ScoreArticulations.playbackEndBeat(notes, notes.indexOf(note)), .0001f)
+        }
+        val saved = checkNotNull(ScoreProjectCodec.decode(ScoreProjectCodec.encode(snapshot)))
+        assertEquals(notes, saved.tracks.single().notes)
+        val reopened = MidiImporter.import(MidiExporter.export(saved).bytes)
+        assertEquals(notes, reopened.snapshot.tracks.single().notes)
+        val moved = groups.last().notes.first()
+        val newStart = ScoreTriplets.snapNoteStart(moved, 5.31f, 8f)
+        assertEquals(4f + 4f / 3f, newStart, .0001f)
+        assertEquals(2, ScoreTriplets.slotAtNewStart(moved, newStart))
     }
 
     @Test
@@ -69,7 +121,7 @@ class MidiImporterTripletsTest {
         )
         val result = MidiImporter.import(source)
         assertEquals(4, result.importedNoteCount)
-        assertTrue(result.snapshot.tracks.single().notes.none { it.eighthTripletSlot != null })
+        assertTrue(result.snapshot.tracks.single().notes.none { it.tripletSlot != null })
     }
 
     @Test
@@ -88,24 +140,24 @@ class MidiImporterTripletsTest {
 
     @Test
     fun movingATripletNoteUsesThirdsAndUpdatesItsPositionInTheGroup() {
-        val origin = ScoreNote(60, NoteDuration.EIGHTH, 2f + 1f / 3f, eighthTripletSlot = 1)
-        val start = ScoreEighthTriplets.snapNoteStart(origin, 3.71f, 8f)
+        val origin = ScoreNote(60, NoteDuration.EIGHTH, 2f + 1f / 3f, tripletSlot = 1)
+        val start = ScoreTriplets.snapNoteStart(origin, 3.71f, 8f)
         assertEquals(3f + 2f / 3f, start, .0001f)
-        val moved = origin.copy(startBeat = start, eighthTripletSlot = ScoreEighthTriplets.slotAtNewStart(origin, start))
-        assertEquals(3f, moved.eighthTripletGroupStart!!, .0001f)
-        assertEquals(2, moved.eighthTripletSlot)
+        val moved = origin.copy(startBeat = start, tripletSlot = ScoreTriplets.slotAtNewStart(origin, start))
+        assertEquals(3f, moved.tripletGroupStart!!, .0001f)
+        assertEquals(2, moved.tripletSlot)
         assertEquals(1f / 3f, moved.effectiveBeats, .0001f)
     }
 
     @Test
     fun staffGroupsUseTripletSlotsAndKeepSimultaneousStraightNotesSeparate() {
         val origin = 4.5f
-        val note = ScoreNote(55, NoteDuration.EIGHTH, origin, eighthTripletSlot = 0)
+        val note = ScoreNote(55, NoteDuration.EIGHTH, origin, tripletSlot = 0)
         val chordTone = note.copy(midiPitch = 59)
-        val third = note.copy(startBeat = origin + 2f / 3f, eighthTripletSlot = 2)
+        val third = note.copy(startBeat = origin + 2f / 3f, tripletSlot = 2)
         val straight = ScoreNote(74, NoteDuration.HALF, origin)
         val following = note.copy(startBeat = origin + 1f)
-        val groups = ScoreEighthTriplets.groups(listOf(note, straight, third, chordTone, following))
+        val groups = ScoreTriplets.groups(listOf(note, straight, third, chordTone, following))
         assertEquals(2, groups.size)
         assertEquals(origin, groups.first().startBeat, .0001f)
         assertEquals(setOf(note, chordTone, third), groups.first().notes.toSet())
@@ -114,7 +166,7 @@ class MidiImporterTripletsTest {
 
     private fun assertTripletOf(notes: List<ScoreNote>, start: Float) {
         assertEquals(3, notes.size)
-        assertEquals(listOf(0, 1, 2), notes.map(ScoreNote::eighthTripletSlot))
+        assertEquals(listOf(0, 1, 2), notes.map(ScoreNote::tripletSlot))
         for ((i, note) in notes.withIndex()) {
             assertEquals(NoteDuration.EIGHTH, note.duration)
             assertEquals(start + i / 3f, note.startBeat, .0001f)

@@ -148,7 +148,7 @@ object ScoreProjectCodec {
                     .append(if (event.tieToNext) 1 else 0).append('\t')
                     .append(event.articulation.name)
                     .apply {
-                        if (event.eighthTripletGroupStart != null) append('\t').append(event.eighthTripletSlot)
+                        if (event.tripletGroupStart != null) append('\t').append(event.tripletSlot)
                     }.append('\n')
 
                 is ScoreRest -> append("R\t")
@@ -351,9 +351,9 @@ object ScoreProjectCodec {
         val dotted = parts.getOrNull(5) == "1"
         val tieToNext = parts.getOrNull(6) == "1"
         val articulation = parseArticulation(parts.getOrNull(7)) ?: NoteArticulation.NORMAL
-        val eighthTripletSlot = parts.getOrNull(8)?.toIntOrNull()
-            ?.takeIf { it in 0..2 && duration == NoteDuration.EIGHTH && !dotted }
-        return ScoreNote(pitch, duration, startBeat, velocity, dotted, tieToNext, articulation, eighthTripletSlot)
+        val tripletSlot = parts.getOrNull(8)?.toIntOrNull()
+            ?.takeIf { it in 0..2 && duration in ScoreTriplets.writtenDurations && !dotted }
+        return ScoreNote(pitch, duration, startBeat, velocity, dotted, tieToNext, articulation, tripletSlot)
     }
 
     private fun decodeRest(parts: List<String>): ScoreRest? {
