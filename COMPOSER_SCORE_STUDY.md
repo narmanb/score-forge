@@ -55,3 +55,15 @@ Test entry and release of parts on an independent arrangement timeline. Hold the
 3. Compare texture changes with harmonic changes using level-matched audio. Keep melody and chords fixed for the texture comparison. Use original test music in each style, alongside listening feedback on the rendered candidates.
 
 The game references above are published arrangements or analytical transcriptions and provide evidence about the passages shown. The actual in-game timing, synth envelopes, loop points and interactive transitions would require separate study of the game audio and its playback context.
+
+## Follow-up score supplied by the user
+
+### Nobuo Uematsu, “J-E-N-O-V-A,” Final Fantasy VII
+
+I read all three PDF pages, covering measures 1–58 of Commander6's piano arrangement, and checked the notation against the supplied Standard MIDI File. The PDF marks Presto at quarter note = 180 and shows optional chord voicings at several attacks. The MIDI has one sounding piano track and a separate metadata track. The `.mus` starts with the Finale Enigma binary signature. The musical data comparisons use the PDF and MIDI.
+
+- **Measures 1–12.** Four measures establish a repeating upper figure with the lower staff resting. The same opening pitch and eighth-note placement recur across those four measures in the MIDI. At measure 5, the low register takes over the eighth-note motion and the upper register alternates sustained chords, brief tremolo figures and rests. The score's tremolo shorthand appears in the MIDI as extra attacks.
+- **Measures 13–44.** A long-lined melody sits above the continuing lower pulse, with written ties and rests. The PDF and MIDI agree on key-signature changes at measures 21, 29 and 37. The lower register fills the eight eighth-note slots of every measure from 5 through 56, including those boundaries.
+- **Measures 45–58.** The bass reduces to one repeated pitch for measures 45–52. The MIDI contains 64 equal-pitch bass attacks in this span. After that, a moving bass and descending upper figures restore more activity before the closing attacks.
+
+The arrangement gains and releases energy through register, note length and which part carries the movement. In an original Score Forge experiment, keep an underlying pulse in place through melodic rests and changes in harmony. Then compare a moving bass and a repeated pedal in otherwise identical sections. Measure distinct bass pitches and attack regularity separately. For a sustained upper voice, count both sounding time and new attacks so ties are represented in the texture measurement.
