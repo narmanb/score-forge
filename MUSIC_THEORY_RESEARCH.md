@@ -21,3 +21,5 @@ The first implementation treats pitch range, score duration, edit boundaries and
 ## Direct score reading
 
 The [score study](COMPOSER_SCORE_STUDY.md) compares specific Mozart, Satie, Final Fantasy, Zelda and Celeste passages in digital scores and published notation previews. It identifies independent harmonic, rhythmic and arrangement timelines and proposes original musical fixtures to compare them.
+
+The [larger corpus study](COMPOSER_CORPUS_STUDY.md) measures 268 complete classical scores and reads 50 pages of game notation. It connects the findings to tests for thematic returns, independent accompaniment, and mixed subdivisions.

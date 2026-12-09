@@ -91,6 +91,7 @@ internal object CompositionMelody {
         writable: Set<Int>,
         previousPitch: Int?,
         followingPitch: Int?,
+        openingPitches: Map<Float, Int>,
         variant: Int,
         random: Random,
         checkpoint: () -> Unit,
@@ -103,7 +104,7 @@ internal object CompositionMelody {
             ((phrase.section.energy - .5f) * 8).roundToInt()).coerceIn(range)
         val motif = develop(phrase.motif.degrees, phrase.variation, settings.variation, variant)
         fun outline(slot: Slot): Int {
-            val figure = if (slot.bar == phrase.start && phrase.function != PhraseFunction.INDEPENDENT)
+            val figure = if (slot.bar < phrase.start + phrase.sharedOpeningBars)
                 phrase.motif.degrees else motif
             return figure[slot.anchor % figure.size]
         }
@@ -114,7 +115,7 @@ internal object CompositionMelody {
             val frame = harmonic[slot.bar]
             val chord = frame.at(slot.start)
             val progress = index / (slots.size - 1f).coerceAtLeast(1f)
-            val opening = slot.bar == phrase.start && phrase.function != PhraseFunction.INDEPENDENT
+            val opening = slot.bar < phrase.start + phrase.sharedOpeningBars
             val arch = if (opening) 0 else ((1f - abs(progress - .63f) * 2f) *
                 (1f + settings.complexity * 3f)).roundToInt()
             val degreeOffset = outline(slot)
@@ -128,6 +129,9 @@ internal object CompositionMelody {
             val pitches = inScale.ifEmpty { range.toList() }
             val references = context.byBar[bar.number].orEmpty().filter {
                 it.startBeat <= slot.start + .05f && it.startBeat + it.effectiveBeats > slot.start
+            }
+            val returningPitch = openingPitches[slot.start]?.takeIf { pitch ->
+                pitch in pitches && (!slot.strong || pitchClass(pitch) in chord.tones)
             }
             val candidates = pitches.map { pitch ->
                 val pc = pitchClass(pitch)
@@ -154,7 +158,8 @@ internal object CompositionMelody {
                     slot.strong -> .24f
                     else -> .16f
                 }
-                val figure = tone + contrast + jitter - abs(pitch - target) * contourWeight
+                val figure = tone + contrast + jitter - abs(pitch - target) * contourWeight +
+                    if (pitch == returningPitch) 4f else 0f
                 fun motion(cell: Cell?): Float {
                     val outline = if (cell == null || expectedMotion == null) 0f else
                         .66f - abs(pitch - cell.pitch - expectedMotion).coerceAtMost(9) *
@@ -247,10 +252,10 @@ internal object CompositionMelody {
             if (bar.number !in writable || bar.length < .25f) continue
             val lastBar = index == phrase.end - 1
             val firstBar = index == phrase.start
-            val pairedOpening = firstBar && phrase.function != PhraseFunction.INDEPENDENT
+            val pairedOpening = index < phrase.start + phrase.sharedOpeningBars
             val questionEnding = lastBar && phrase.function == PhraseFunction.QUESTION
             val answerEnding = lastBar && phrase.function == PhraseFunction.ANSWER
-            if (!firstBar && !lastBar && rate < .51f && random.nextFloat() < (.55f - rate) * .82f) continue
+            if (!firstBar && !pairedOpening && !lastBar && rate < .51f && random.nextFloat() < (.55f - rate) * .82f) continue
             val isLoopEnding = lastBar && phrase.cadence == Cadence.LOOP
             val pulse = bar.pulse.coerceAtLeast(.25f)
             val release = if ((isLoopEnding || questionEnding) && bar.length >= 2f) minOf(.5f, pulse / 2f) else 0f

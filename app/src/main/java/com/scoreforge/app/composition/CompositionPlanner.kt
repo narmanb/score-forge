@@ -68,21 +68,28 @@ internal object CompositionPlanner {
                 }
             }
         }
-        return CompositionPlan(sections, pairPhrases(phrases, settings))
+        return CompositionPlan(sections, pairPhrases(phrases, input))
     }
 
-    private fun pairPhrases(phrases: List<ComposerPhrase>, settings: ComposerSettings): List<ComposerPhrase> = buildList {
+    private fun pairPhrases(phrases: List<ComposerPhrase>, input: ComposerInput): List<ComposerPhrase> = buildList {
         var index = 0
-        val functional = settings.style.functional >= .48f
+        val functional = input.settings.style.functional >= .48f
         while (index < phrases.size) {
             val question = phrases[index++]
             val answer = phrases.getOrNull(index)
             if (answer != null && question.section.theme == answer.section.theme &&
                 question.end - question.start >= 2 && answer.end - answer.start >= 2 && answer.cadence != Cadence.LOOP
             ) {
-                add(question.copy(function = PhraseFunction.QUESTION,
+                val shorterPhrase = minOf(question.end - question.start, answer.end - answer.start)
+                val openingBars = (0 until minOf(2, shorterPhrase / 2)).takeWhile { offset ->
+                    val first = input.bars[question.start + offset]
+                    val second = input.bars[answer.start + offset]
+                    first.length == second.length && first.numerator == second.numerator &&
+                        first.denominator == second.denominator
+                }.size
+                add(question.copy(function = PhraseFunction.QUESTION, sharedOpeningBars = openingBars,
                     cadence = if (functional) Cadence.HALF else Cadence.OPEN))
-                add(answer.copy(motif = question.motif, function = PhraseFunction.ANSWER,
+                add(answer.copy(motif = question.motif, function = PhraseFunction.ANSWER, sharedOpeningBars = openingBars,
                     cadence = if (functional) Cadence.AUTHENTIC else Cadence.PLAGAL))
                 index++
             } else {

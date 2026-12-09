@@ -46,6 +46,41 @@ class PhraseAccompanimentTest {
     }
 
     @Test
+    fun twoBarIdeaReturnsWithTheSameRhythmAndCompatiblePitches() {
+        val bars = (0..7).map { ComposerBar(it + 1, it * 4f, (it + 1) * 4f, 4, 4) }
+        val tonic = checkNotNull(Chord.parse("C"))
+        val input = ComposerInput(period.copy(style = ComposerStyle.CLASSICAL, quality = ComposerQuality.HIGH),
+            bars, listOf(ComposerPart(ComposerRole.MELODY)),
+            chordLocks = listOf(1, 2, 5, 6).associateWith { tonic })
+        val candidate = ProceduralComposer.generate(input).candidates.single()
+        assertEquals(listOf(2, 2), candidate.plan.phrases.map { it.sharedOpeningBars })
+        val notes = candidate.parts.single()
+        val opening = notes.filter { it.startBeat < 8f }
+        val answer = notes.filter { it.startBeat in 16f..<24f }
+        assertTrue(opening.any { it.startBeat >= 4f })
+        assertEquals(opening.map { it.startBeat to it.effectiveBeats },
+            answer.map { (it.startBeat - 16f) to it.effectiveBeats })
+        assertTrue(opening.zip(answer).count { (a, b) -> a.midiPitch == b.midiPitch } >= opening.size * .75)
+        assertEquals(7, candidate.harmony[3].last.root)
+        assertEquals(0, candidate.harmony[7].last.root)
+    }
+
+    @Test
+    fun openingAdaptsWhenTheSecondMeasureHasADifferentMeter() {
+        val lengths = listOf(4, 4, 4, 4, 4, 3, 4, 4)
+        var start = 0f
+        val bars = lengths.mapIndexed { index, length ->
+            ComposerBar(index + 1, start, start + length, length, 4).also { start = it.end }
+        }
+        val input = ComposerInput(period, bars, listOf(ComposerPart(ComposerRole.MELODY)))
+        val candidate = ProceduralComposer.generate(input).candidates.single()
+        assertEquals(listOf(1, 1), candidate.plan.phrases.map { it.sharedOpeningBars })
+        val notes = candidate.parts.single()
+        assertEquals(notes.filter { it.startBeat < 4f }.map { it.startBeat },
+            notes.filter { it.startBeat in 16f..<20f }.map { it.startBeat - 16f })
+    }
+
+    @Test
     fun fitsAnInMeasurePivotInCompoundMeterAndHonorsLocks() {
         val bars = listOf(ComposerBar(1, 0f, 3f, 6, 8), ComposerBar(2, 3f, 6f, 6, 8))
         val lead = listOf(65, 69, 72, 67, 71, 74).mapIndexed { i, pitch ->

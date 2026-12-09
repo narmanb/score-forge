@@ -12,8 +12,8 @@ android {
         applicationId = "com.scoreforge.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 62
-        versionName = "0.2.59"
+        versionCode = 63
+        versionName = "0.2.60"
 
         externalNativeBuild {
             cmake {

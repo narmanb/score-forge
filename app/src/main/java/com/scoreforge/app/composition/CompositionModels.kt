@@ -211,6 +211,7 @@ data class ComposerPhrase(
     val motif: Motif,
     val variation: Int,
     val function: PhraseFunction = PhraseFunction.INDEPENDENT,
+    val sharedOpeningBars: Int = 0,
 )
 data class CompositionPlan(val sections: List<ComposerSection>, val phrases: List<ComposerPhrase>)
 data class HarmonicBar(val chord: Chord, val key: ComposerKey, val changeAt: Float? = null, val secondChord: Chord? = null) {

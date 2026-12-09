@@ -54,9 +54,32 @@ object ProceduralComposer {
         val quality = input.settings.quality
         val results = mutableListOf<CompositionMelody.Realization>()
         val seeds = plan.phrases.map { random.nextInt() }
-        fun realize(index: Int, variant: Int, previous: Int?, next: Int?): CompositionMelody.Realization =
+        fun openingPitches(index: Int): Map<Float, Int> {
+            val answer = plan.phrases[index]
+            if (answer.function != PhraseFunction.ANSWER || answer.sharedOpeningBars == 0) return emptyMap()
+            val question = plan.phrases[index - 1]
+            val questionNotes = results[index - 1].notes
+            return buildMap {
+                for (offset in 0 until answer.sharedOpeningBars) {
+                    val from = question.start + offset
+                    val to = answer.start + offset
+                    val sourceBar = input.bars[from]
+                    val targetBar = input.bars[to]
+                    val transpose = Math.floorMod(harmony[to].key.tonic - harmony[from].key.tonic + 6, 12) - 6
+                    for (note in questionNotes) {
+                        if (note.startBeat >= sourceBar.start && note.startBeat < sourceBar.end) {
+                            put(targetBar.start + (note.startBeat - sourceBar.start), note.midiPitch + transpose)
+                        }
+                    }
+                }
+            }
+        }
+
+        fun realize(
+            index: Int, variant: Int, previous: Int?, next: Int?, opening: Map<Float, Int>,
+        ): CompositionMelody.Realization =
             CompositionMelody.realize(input, context, harmony, plan.phrases[index], input.parts[part],
-                input.writableBars[part], previous, next, variant, Random(seeds[index] + variant * 173), checkpoint)
+                input.writableBars[part], previous, next, opening, variant, Random(seeds[index] + variant * 173), checkpoint)
 
         fun score(value: CompositionMelody.Realization): Float =
             value.fit * .63f + value.retention * (1f - input.settings.variation * .40f) * .37f
@@ -66,14 +89,19 @@ object ProceduralComposer {
             val previous = results.lastOrNull()?.notes?.lastOrNull()?.midiPitch ?: context.motif?.let {
                 input.referenceTracks.firstOrNull()?.lastOrNull { note -> note.startBeat < input.bars.first().start }?.midiPitch
             }
+            val opening = openingPitches(i)
             val candidates = (0 until quality.realizations).map { variant ->
-                realize(i, variant, previous, null)
+                realize(i, variant, previous, null, opening)
             }
             results += candidates.maxBy { score(it) }
         }
         var revisions = 0
         repeat(quality.refinementPasses) { pass ->
-            val weakest = results.indices.filter { results[it].notes.isNotEmpty() }
+            val weakest = results.indices.filter { index ->
+                val phrase = plan.phrases[index]
+                results[index].notes.isNotEmpty() &&
+                    (phrase.function != PhraseFunction.QUESTION || phrase.sharedOpeningBars == 0)
+            }
                 .sortedBy { score(results[it]) }.take((results.size / 3).coerceAtLeast(1))
             for (i in weakest) {
                 checkpoint()
@@ -84,7 +112,7 @@ object ProceduralComposer {
                     return score(value) - (gap - 5).coerceAtLeast(0) * .018f
                 }
                 val trialVariant = quality.realizations + pass
-                val trial = realize(i, trialVariant, previous, following)
+                val trial = realize(i, trialVariant, previous, following, openingPitches(i))
                 if (joint(trial) > joint(results[i]) + .005f) {
                     results[i] = trial
                     revisions++
