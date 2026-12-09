@@ -145,9 +145,10 @@ object ProceduralComposer {
             if (hits == 0) silence++
             val reference = context.byBar[bar.number].orEmpty()
             if (reference.isNotEmpty()) {
-                fit += CompositionHarmony.contextFit(frame.chord, reference, bar)
+                fit += ReferenceHarmony.fit(frame, reference, bar, context.referenceMotion)
                 contextBars++
             }
+            if (frame.secondChord?.root?.let { it != frame.chord.root } == true) variation++
             if (index > 0) {
                 val previous = harmony[index - 1].last
                 if (previous.root != frame.chord.root) variation++
@@ -163,7 +164,7 @@ object ProceduralComposer {
         val voice = (1f - voiceCost / (bars * 4f)).coerceIn(0f, 1f)
         val density = composerDensity(input.settings)
         val intendedMotion = input.settings.harmonicMotion()
-        val observedMotion = variation.toFloat() / (bars - 1).coerceAtLeast(1)
+        val observedMotion = (variation.toFloat() / (bars - 1).coerceAtLeast(1)).coerceAtMost(1f)
         val cadenceFit = plan.phrases.map { phrase ->
             val last = harmony[phrase.end - 1]
             val degree = pitchClass(last.last.root - last.key.tonic)

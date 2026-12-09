@@ -13,9 +13,11 @@ internal object CompositionPlanner {
         val settings = input.settings
         val count = input.bars.size
         val form = if (settings.form == ComposerForm.CUSTOM) settings.customSections else settings.form.sections
-        val supportedCount = if (count < form.size * 2 && settings.form != ComposerForm.CUSTOM) {
-            (count / 2).coerceIn(1, form.size)
-        } else minOf(count, form.size)
+        val supportedCount = when {
+            settings.form == ComposerForm.ARC && count in 6..10 -> 2
+            count < form.size * 2 && settings.form != ComposerForm.CUSTOM -> (count / 2).coerceIn(1, form.size)
+            else -> minOf(count, form.size)
+        }
         val themes = if (supportedCount in 2 until form.size && settings.form in
             setOf(ComposerForm.ARC, ComposerForm.TERNARY, ComposerForm.RONDO, ComposerForm.LOOP)
         ) form.take(supportedCount - 1) + form.last() else form.take(supportedCount)
@@ -49,7 +51,8 @@ internal object CompositionPlanner {
                         )
                 }
                 val span = section.end - section.start
-                val phraseCount = ((span + settings.phraseBars / 2) / settings.phraseBars).coerceAtLeast(1)
+                val minimum = if (settings.form == ComposerForm.PERIOD && span >= 4) 2 else 1
+                val phraseCount = ((span + settings.phraseBars / 2) / settings.phraseBars).coerceAtLeast(minimum)
                 for (index in 0 until phraseCount) {
                     val start = section.start + span * index / phraseCount
                     val end = section.start + span * (index + 1) / phraseCount
@@ -65,6 +68,26 @@ internal object CompositionPlanner {
                 }
             }
         }
-        return CompositionPlan(sections, phrases)
+        return CompositionPlan(sections, pairPhrases(phrases, settings))
+    }
+
+    private fun pairPhrases(phrases: List<ComposerPhrase>, settings: ComposerSettings): List<ComposerPhrase> = buildList {
+        var index = 0
+        val functional = settings.style.functional >= .48f
+        while (index < phrases.size) {
+            val question = phrases[index++]
+            val answer = phrases.getOrNull(index)
+            if (answer != null && question.section.theme == answer.section.theme &&
+                question.end - question.start >= 2 && answer.end - answer.start >= 2 && answer.cadence != Cadence.LOOP
+            ) {
+                add(question.copy(function = PhraseFunction.QUESTION,
+                    cadence = if (functional) Cadence.HALF else Cadence.OPEN))
+                add(answer.copy(motif = question.motif, function = PhraseFunction.ANSWER,
+                    cadence = if (functional) Cadence.AUTHENTIC else Cadence.PLAGAL))
+                index++
+            } else {
+                add(question)
+            }
+        }
     }
 }

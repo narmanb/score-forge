@@ -44,6 +44,7 @@ internal object CompositionContext {
                 }
             },
             byBar = byBar,
+            referenceMotion = ReferenceHarmony.motion(tracks),
         )
     }
 

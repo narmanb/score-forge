@@ -112,6 +112,7 @@ enum class ComposerForm(val label: String, internal val sections: List<String>) 
     AMBIENT("Gradual evolution", listOf("A", "A", "B", "A")),
     LOOP("Loop", listOf("A", "B", "A")),
     CUSTOM("Custom form", emptyList()),
+    PERIOD("Question and answer", listOf("A")),
 }
 
 enum class ComposerQuality(
@@ -198,6 +199,8 @@ data class ComposerInput(
 
 enum class Cadence { OPEN, HALF, AUTHENTIC, PLAGAL, LOOP }
 
+enum class PhraseFunction { INDEPENDENT, QUESTION, ANSWER }
+
 data class Motif(val degrees: List<Int>, val syncopated: Boolean, val pickup: Boolean)
 data class ComposerSection(val theme: String, val start: Int, val end: Int, val energy: Float, val occurrence: Int)
 data class ComposerPhrase(
@@ -207,6 +210,7 @@ data class ComposerPhrase(
     val cadence: Cadence,
     val motif: Motif,
     val variation: Int,
+    val function: PhraseFunction = PhraseFunction.INDEPENDENT,
 )
 data class CompositionPlan(val sections: List<ComposerSection>, val phrases: List<ComposerPhrase>)
 data class HarmonicBar(val chord: Chord, val key: ComposerKey, val changeAt: Float? = null, val secondChord: Chord? = null) {
@@ -227,6 +231,7 @@ data class ComposerContext(
     val localKeys: Map<Int, ComposerKey>,
     val chordGuesses: Map<Int, ChordGuess>,
     internal val byBar: Map<Int, List<ScoreNote>>,
+    internal val referenceMotion: Map<ScoreNote, ReferenceMotion> = emptyMap(),
 )
 
 data class ComposerMetrics(

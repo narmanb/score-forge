@@ -102,6 +102,11 @@ internal object CompositionMelody {
         val center = ((range.first + range.last) / 2 + settings.style.register + settings.register() +
             ((phrase.section.energy - .5f) * 8).roundToInt()).coerceIn(range)
         val motif = develop(phrase.motif.degrees, phrase.variation, settings.variation, variant)
+        fun outline(slot: Slot): Int {
+            val figure = if (slot.bar == phrase.start && phrase.function != PhraseFunction.INDEPENDENT)
+                phrase.motif.degrees else motif
+            return figure[slot.anchor % figure.size]
+        }
         var beam = emptyList<Cell>()
         for ((index, slot) in slots.withIndex()) {
             checkpoint()
@@ -109,12 +114,14 @@ internal object CompositionMelody {
             val frame = harmonic[slot.bar]
             val chord = frame.at(slot.start)
             val progress = index / (slots.size - 1f).coerceAtLeast(1f)
-            val arch = (1f - abs(progress - .63f) * 2f) * (1f + settings.complexity * 3f)
-            val degreeOffset = motif[slot.anchor % motif.size]
-            val degreeSize = (12f / frame.key.steps.size).coerceIn(1.35f, 3f)
-            val target = (center + degreeOffset * degreeSize + arch).roundToInt().coerceIn(range)
+            val opening = slot.bar == phrase.start && phrase.function != PhraseFunction.INDEPENDENT
+            val arch = if (opening) 0 else ((1f - abs(progress - .63f) * 2f) *
+                (1f + settings.complexity * 3f)).roundToInt()
+            val degreeOffset = outline(slot)
+            val target = transposedDegree(frame.key, center + arch, degreeOffset).coerceIn(range)
             val expectedMotion = if (index > 0 && slot.anchor % motif.size != 0) {
-                (degreeOffset - motif[slots[index - 1].anchor % motif.size]) * degreeSize
+                transposedDegree(frame.key, center, degreeOffset) -
+                    transposedDegree(frame.key, center, outline(slots[index - 1]))
             } else null
             val prior = beam.map<Cell, Cell?> { it }.ifEmpty { listOf(null) }
             val inScale = range.filter { frame.key.contains(it) || pitchClass(it) in chord.tones }
@@ -126,7 +133,11 @@ internal object CompositionMelody {
                 val pc = pitchClass(pitch)
                 val inChord = pc in chord.tones
                 val tone = when {
-                    slot.cadence && pc == frame.key.tonic && phrase.cadence in listOf(Cadence.AUTHENTIC, Cadence.PLAGAL) -> 2.95f
+                    slot.cadence && inChord && pc == frame.key.tonic &&
+                        phrase.cadence in listOf(Cadence.AUTHENTIC, Cadence.PLAGAL) ->
+                        if (phrase.function == PhraseFunction.ANSWER) 4.15f else 2.95f
+                    slot.cadence && inChord && phrase.function == PhraseFunction.QUESTION ->
+                        if (pc == frame.key.tonic) .05f else 2.30f
                     slot.cadence && inChord -> 1.60f
                     slot.strong && inChord -> 1.42f
                     slot.strong -> -.55f
@@ -137,11 +148,16 @@ internal object CompositionMelody {
                     val interval = pitchClass(pitch - note.midiPitch)
                     if (interval in listOf(1, 11)) -.48 else if (interval == 0) -.15 else 0.0
                 }.toFloat().coerceAtLeast(-1.4f) * settings.similarity
-                val jitter = (random.nextFloat() - .5f) * (.44f + settings.variation * .55f)
-                val figure = tone + contrast + jitter - abs(pitch - target) * (if (slot.strong) .24f else .16f)
+                val jitter = if (opening) 0f else (random.nextFloat() - .5f) * (.44f + settings.variation * .55f)
+                val contourWeight = when {
+                    opening -> .45f
+                    slot.strong -> .24f
+                    else -> .16f
+                }
+                val figure = tone + contrast + jitter - abs(pitch - target) * contourWeight
                 fun motion(cell: Cell?): Float {
                     val outline = if (cell == null || expectedMotion == null) 0f else
-                        .66f - abs(pitch - cell.pitch - expectedMotion).coerceAtMost(9f) *
+                        .66f - abs(pitch - cell.pitch - expectedMotion).coerceAtMost(9) *
                             (.14f + (1f - settings.variation) * .06f)
                     return outline + startOrMotion(cell, previousPitch, pitch, settings, harmonic, slots, index)
                 }
@@ -159,15 +175,25 @@ internal object CompositionMelody {
             val (velocity, articulation) = expression(
                 settings, context, phrase, index / slots.size.toFloat(), 4, slot.strong, random,
             )
-            writeNotes(pitches[index], slot.start, slot.end, velocity, articulation)
+            writeNotes(pitches[index], slot.start, slot.end, velocity, articulation,
+                sustain = slot.cadence && phrase.function == PhraseFunction.ANSWER)
         }.flatten()
         val retained = slots.indices.drop(1).filter { slots[it].anchor % motif.size != 0 }.map { i ->
-            val desired = motif[slots[i].anchor % motif.size] - motif[slots[i - 1].anchor % motif.size]
+            val desired = outline(slots[i]) - outline(slots[i - 1])
             val actual = pitches[i] - pitches[i - 1]
             if (Integer.signum(desired) == Integer.signum(actual)) 1f else if (abs(actual) <= 2) .48f else .12f
         }.average().takeUnless(Double::isNaN)?.toFloat() ?: .5f
         val fit = (beam.first().score / slots.size / 3f + .39f).coerceIn(0f, 1f)
         return Realization(notes, fit, retained)
+    }
+
+    private fun transposedDegree(key: ComposerKey, pitch: Int, offset: Int): Int {
+        val relative = pitch - key.tonic
+        val octave = Math.floorDiv(relative, 12)
+        val step = key.steps.indices.minBy { abs(key.steps[it] - pitchClass(relative)) }
+        val target = step + offset
+        return key.tonic + (octave + Math.floorDiv(target, key.steps.size)) * 12 +
+            key.steps[Math.floorMod(target, key.steps.size)]
     }
 
     private fun startOrMotion(
@@ -221,23 +247,33 @@ internal object CompositionMelody {
             if (bar.number !in writable || bar.length < .25f) continue
             val lastBar = index == phrase.end - 1
             val firstBar = index == phrase.start
+            val pairedOpening = firstBar && phrase.function != PhraseFunction.INDEPENDENT
+            val questionEnding = lastBar && phrase.function == PhraseFunction.QUESTION
+            val answerEnding = lastBar && phrase.function == PhraseFunction.ANSWER
             if (!firstBar && !lastBar && rate < .51f && random.nextFloat() < (.55f - rate) * .82f) continue
             val isLoopEnding = lastBar && phrase.cadence == Cadence.LOOP
             val pulse = bar.pulse.coerceAtLeast(.25f)
-            val usableEnd = bar.end - if (isLoopEnding && bar.length >= 2f) minOf(.5f, pulse / 2f) else 0f
+            val release = if ((isLoopEnding || questionEnding) && bar.length >= 2f) minOf(.5f, pulse / 2f) else 0f
+            val usableEnd = bar.end - release
             val count = (bar.length * (.27f + rate * 1.6f)).roundToInt().coerceIn(1, 9)
-            val augmented = rate < .52f && phrase.variation == 1
-            val diminished = rate > .32f && phrase.variation == 3
-            val onsets = if (lastBar) minOf(count, if (rate > .65f) 3 else 2) else
-                (count + (if (diminished) 1 else 0) - (if (augmented) 1 else 0)).coerceAtLeast(1)
+            val augmented = !pairedOpening && rate < .52f && phrase.variation == 1
+            val diminished = !pairedOpening && rate > .32f && phrase.variation == 3
+            val onsets = when {
+                answerEnding -> minOf(count, 2)
+                lastBar -> minOf(count, if (rate > .65f) 3 else 2)
+                else -> (count + (if (diminished) 1 else 0) - (if (augmented) 1 else 0)).coerceAtLeast(1)
+            }
             val pickup = firstBar && phrase.motif.pickup && rate < .70f && bar.length >= 1f
             val offsets = (0 until onsets).map { position ->
-                val initial = if (bar.denominator >= 8 && bar.numerator % 3 == 0 && bar.numerator > 3 &&
-                    onsets <= 3 && usableEnd - bar.start >= pulse * 2 && position > 0
-                ) {
-                    pulse + (position - 1) * pulse * (2f / 3f)
-                } else (usableEnd - bar.start) * position / onsets
-                val sync = (phrase.motif.syncopated || settings.style == ComposerStyle.JAZZ || variant % 2 == 1) &&
+                val compound = bar.denominator >= 8 && bar.numerator % 3 == 0 && bar.numerator > 3
+                val initial = when {
+                    answerEnding && position > 0 -> minOf(pulse, bar.length / 2f)
+                    compound && onsets <= 3 && usableEnd - bar.start >= pulse * 2 && position > 0 ->
+                        pulse + (position - 1) * pulse * (2f / 3f)
+                    else -> (usableEnd - bar.start) * position / onsets
+                }
+                val sync = (phrase.motif.syncopated || settings.style == ComposerStyle.JAZZ ||
+                    (!pairedOpening && variant % 2 == 1)) &&
                     !lastBar && position % 2 == 1 && pulse >= .5f
                 val offset = initial + (if (pickup && position == 0) minOf(.5f, pulse / 2f) else 0f) +
                     (if (sync) minOf(.5f, pulse / 3f) else 0f)
@@ -248,7 +284,7 @@ internal object CompositionMelody {
                 val start = bar.start + offset
                 val next = points.getOrNull(i + 1)?.let { bar.start + it } ?: usableEnd
                 val cadence = lastBar && i == points.lastIndex
-                val breathe = !cadence && (i == points.lastIndex || random.nextFloat() < .20f)
+                val breathe = !cadence && (i == points.lastIndex || (!pairedOpening && random.nextFloat() < .20f))
                 val available = next - start
                 val duration = if (breathe && available >= 1f) available - minOf(.5f, available * .25f) else available
                 val strong = offset < .01f || abs(offset / pulse - floor(offset / pulse + .5f)) < .01f

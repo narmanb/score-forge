@@ -103,7 +103,7 @@ internal object CompositionHarmony {
                     val inferredFit = if (observed != null && observed.chord.tones == option.chord.tones)
                         observed.confidence * settings.similarity * .48f else 0f
                     val local = loopFit + inferredFit + localScore(option, key, phrase.cadence, arrivals, nearArrival, rooted, tension, settings) +
-                        contextFit(option.chord, neighbours, bar) * settings.similarity * 4.3f +
+                        ReferenceHarmony.fit(option.chord, neighbours, bar, context.referenceMotion) * settings.similarity * 4.3f +
                         random.nextFloat() * (.32f + settings.variation * .75f)
                     prior.map { path ->
                         val moves = if (path == null) 0f else transition(path, option, key, settings)
@@ -116,19 +116,31 @@ internal object CompositionHarmony {
             }
         }
         val selected = generateSequence(beam.first()) { it.previous }.map { it.option }.toList().asReversed()
+        val phraseEndings = plan.phrases.associate { it.end - 1 to it.cadence }
+        var entering: Chord? = null
         return input.bars.mapIndexed { index, bar ->
+            checkpoint()
             val option = selected[index]
             val key = keys[index]
             val next = selected.getOrNull(index + 1)?.chord
+            val ending = phraseEndings[index]
             val canPass = bar.length >= 3f && settings.complexity + settings.harmonicMotion() > 1.08f &&
-                input.chordLocks[bar.number] == null && next != null && next.root != option.chord.root &&
+                ending == null && input.chordLocks[bar.number] == null && next != null && next.root != option.chord.root &&
                 context.byBar[bar.number].isNullOrEmpty() && random.nextFloat() < settings.complexity * .30f
-            if (canPass) {
-                val passing = Chord(pitchClass(next.root + 7), listOf(0, 4, 7, 10))
-                HarmonicBar(option.chord, key, bar.start + (bar.length * 2 / 3 * 4).roundToInt() / 4f, passing)
-            } else {
-                HarmonicBar(option.chord, key)
+            val locked = input.chordLocks.containsKey(bar.number)
+            val split = if (!locked && (ending == null || ending == Cadence.OPEN) &&
+                settings.similarity >= .45f && settings.harmonicMotion() >= .34f && context.referenceMotion.isNotEmpty()
+            ) melodyPivot(bar, key, context, alternatives[index], entering, next, settings) else null
+            val frame = when {
+                split != null -> split
+                canPass -> {
+                    val passing = Chord(pitchClass(next.root + 7), listOf(0, 4, 7, 10))
+                    HarmonicBar(option.chord, key, bar.start + (bar.length * 2 / 3 * 4).roundToInt() / 4f, passing)
+                }
+                else -> HarmonicBar(option.chord, key)
             }
+            entering = frame.last
+            frame
         }
     }
 
@@ -256,9 +268,17 @@ internal object CompositionHarmony {
             return permittedHold - (path.run - 1) * (.28f + settings.harmonicMotion() * .7f) -
                 if (previous.chord != next.chord) .24f else 0f
         }
-        val from = pitchClass(previous.chord.root - key.tonic)
-        val to = pitchClass(next.chord.root - key.tonic)
-        val function = when {
+        val function = functionalMovement(previous.chord, next.chord, key)
+        val resolution = if (previous.resolvesTo == null) 0f else if (previous.resolvesTo == next.chord.root) .93f else -.65f
+        val common = previous.chord.tones.intersect(next.chord.tones).size
+        return function * settings.style.functional + common * (1 - settings.style.functional) * .27f + resolution
+    }
+
+    private fun functionalMovement(fromChord: Chord, toChord: Chord, key: ComposerKey): Float {
+        val from = pitchClass(fromChord.root - key.tonic)
+        val to = pitchClass(toChord.root - key.tonic)
+        return when {
+            from == to -> .08f
             from in listOf(2, 5) && to == 7 -> .90f
             from in listOf(7, 11) && to == 0 -> 1.04f
             from == 0 && to in listOf(2, 5, 9) -> .51f
@@ -266,26 +286,64 @@ internal object CompositionHarmony {
             from in listOf(3, 8, 10) && to in listOf(0, 5) -> .32f
             else -> -.13f
         }
-        val resolution = if (previous.resolvesTo == null) 0f else if (previous.resolvesTo == next.chord.root) .93f else -.65f
-        val common = previous.chord.tones.intersect(next.chord.tones).size
-        return function * settings.style.functional + common * (1 - settings.style.functional) * .27f + resolution
     }
 
-    internal fun contextFit(chord: Chord, notes: List<com.scoreforge.app.music.ScoreNote>, bar: ComposerBar): Float {
-        var weightedFit = 0f
-        var total = 0f
-        for (note in notes) {
-            val length = minOf(note.startBeat + note.effectiveBeats, bar.end) - maxOf(note.startBeat, bar.start)
-            val weight = length * if (abs(note.startBeat - bar.start) < .10f) 1.55f else 1f
-            if (weight <= 0) continue
-            val pc = pitchClass(note.midiPitch)
-            weightedFit += weight * when {
-                pc in chord.tones -> 1f
-                chord.tones.any { pitchClass(pc - it) == 1 } -> -.48f
-                else -> .04f
+    private fun melodyPivot(
+        bar: ComposerBar,
+        key: ComposerKey,
+        context: ComposerContext,
+        options: List<Option>,
+        entering: Chord?,
+        exiting: Chord?,
+        settings: ComposerSettings,
+    ): HarmonicBar? {
+        val notes = context.byBar[bar.number].orEmpty()
+        val melody = notes.filter(context.referenceMotion::containsKey)
+        if (bar.length < 1.5f || melody.size < 3) return null
+
+        val threshold = .13f + (1f - settings.harmonicMotion()) * .11f +
+            (1f - settings.style.functional) * .06f
+        val singleFit = options.maxOf { ReferenceHarmony.fit(it.chord, notes, bar, context.referenceMotion) }
+        val pulse = bar.pulse.coerceAtLeast(.5f)
+        val pulses = (bar.length / pulse).roundToInt()
+        val pivots = (1 until pulses).sortedBy { abs(it - pulses / 2f) }.take(3)
+        var ranked = Float.NEGATIVE_INFINITY
+        var best: HarmonicBar? = null
+
+        data class Fit(val option: Option, val score: Float)
+        for (division in pivots) {
+            val pivot = bar.start + (division * pulse * 4f).roundToInt() / 4f
+            if (pivot - bar.start < .65f || bar.end - pivot < .65f) continue
+            val closeAttack = melody.any { abs(it.startBeat - pivot) <= .20f }
+            val before = melody.any { it.startBeat < pivot && it.effectiveBeats >= .25f }
+            val after = melody.any { it.startBeat >= pivot && it.effectiveBeats >= .25f }
+            if (!closeAttack || !before || !after) continue
+
+            fun rank(start: Float, end: Float): List<Fit> = options.map {
+                Fit(it, ReferenceHarmony.fit(it.chord, notes, bar, context.referenceMotion, start, end))
+            }.sortedByDescending { it.score }.distinctBy { it.option.chord.root }.take(4)
+
+            val left = rank(bar.start, pivot)
+            val right = rank(pivot, bar.end)
+            for (first in left) {
+                for (second in right) {
+                    if (first.option.chord.root == second.option.chord.root) continue
+                    val evidence = (first.score * (pivot - bar.start) + second.score * (bar.end - pivot)) / bar.length
+                    if (minOf(first.score, second.score) < .72f || evidence - singleFit < threshold) continue
+                    val a = first.option.chord
+                    val b = second.option.chord
+                    val motion = functionalMovement(a, b, key) + (entering?.let { functionalMovement(it, a, key) } ?: 0f) * .45f +
+                        (exiting?.let { functionalMovement(b, it, key) } ?: 0f) * .45f
+                    val rank = evidence + motion * settings.style.functional * .15f +
+                        (first.option.preference + second.option.preference) * .04f -
+                        abs(pivot - (bar.start + bar.length / 2f)) * .025f
+                    if (rank > ranked) {
+                        ranked = rank
+                        best = HarmonicBar(a, key, pivot, b)
+                    }
+                }
             }
-            total += weight
         }
-        return if (total > 0f) weightedFit / total else 0f
+        return best
     }
 }

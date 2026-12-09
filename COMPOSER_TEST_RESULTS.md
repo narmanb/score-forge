@@ -41,3 +41,22 @@ Both Standard MIDI files were rendered with desktop FluidSynth and the repositor
 | Lantern Route | 31.30 s | −19.9 dBFS | −37.1 dBFS | 0 | 1 of 32,768 |
 
 Subjective listening quality remains unverified. The editable projects and MIDI files are in [Composer examples](docs/composer-examples/README.md).
+
+## Phrase and accompaniment refinement
+
+The offline Android build passed all 267 tests across 68 suites, including the original seek-bar tests. New coverage checks question and answer endings, compound-meter chord changes and locks, passing tones, suspensions, and sustained common tones. On the same host, 216 batch candidates with 15,589 written notes took 459 ms. Two 160-measure Maximum-quality candidates took 101 ms.
+
+`ComposerListeningTest` ran 24 matching seeds on baseline `8ad270d` and the revised engine. Both fixtures are original eight-measure scores. One asks the engine to generate a sparse exploration melody, and the other supplies a written melody whose anchor attacks are measured separately from short ornaments.
+
+| Measured behavior | Baseline | Revised |
+| --- | ---: | ---: |
+| Opening onset pattern returned in the answering phrase | 0 of 24 | 24 of 24 |
+| Open question followed by tonic arrival | 14 of 24 | 24 of 24 |
+| Extra duration of answering phrase's final note | 0 beats | 1.5 beats |
+| Written melody chord coverage for notes at least an eighth note long | 78.6% | 96.4% |
+| F-to-G changes at the two annotated pivots | 0 of 48 | 48 of 48 |
+| Mean motion per chord-part attack between pitch-sorted voices | 0.31 semitones | 0.65 semitones |
+
+The revised accompaniment makes more chord changes in this fixture. The attack-to-attack measure includes repeated chords and is sensitive to that difference. The 24 seeds exercise the same two scores and are evidence for these specific musical behaviors.
+
+All four score exports were rendered to stereo with the same FluidSynth settings and GeneralUser GS bank. The PCM files had zero clipped samples. The A/B MP3s use matched RMS levels, with the earlier version first and a one-second gap. Subjective preference and phone playback remain open. [Editable A/B fixtures](docs/composer-examples/phrase-and-accompaniment/README.md)
