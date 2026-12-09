@@ -14,6 +14,10 @@ Run on 2026-12-09 using JDK 17, Gradle 9.5.0, Android API 36 and the repository'
 
 The fixtures also check out-of-range pitches, duration and velocity, overlap-based polyphony limits, accidental changes to reference tracks, reproducible seeds, chord locks, preset serialization, and audition ranges and tempo rebasing. The APK was verified as a build artifact. The Cloud Android emulator stopped at its disk-capacity check, so interactive device validation and device memory measurements remain open.
 
+## Score Forge 0.2.59 integration
+
+The Composer was applied to upstream `3d7e8ca` on `duplicate-track-and-midi-ties`. The offline debug build passed all 261 tests across 66 suites, including the upstream timestamp parsing and variable-tempo seeking tests and all 13 Composer tests. The score editor includes the upstream playback slider and **Go to time** control below its header. Interactive device testing remains open.
+
 ## Quality experiment
 
 Eight 16-measure exploration loop seeds at each budget, with the same configuration apart from the quality selection. Wall times include JVM effects and should be treated as host observations.

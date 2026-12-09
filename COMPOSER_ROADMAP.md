@@ -1,8 +1,8 @@
 # Score Forge Composer roadmap
 
-## Baseline
+## Original baseline
 
-The Android checkout is `narmanb/score-forge` at `622f0b5884350ff666ba5e18b49abf36814b58e5`. The README describes an earlier release. The checked-out 0.2.55 code supports staff and piano-roll editing, tempo, meter and key maps, articulation, MIDI import and export, and WAV export.
+The initial Android checkout used `narmanb/score-forge` at `622f0b5884350ff666ba5e18b49abf36814b58e5`. The README describes an earlier release. The checked-out 0.2.55 code supports staff and piano-roll editing, tempo, meter and key maps, articulation, MIDI import and export, and WAV export.
 
 | Existing system | Integration |
 | --- | --- |
@@ -14,6 +14,8 @@ The Android checkout is `narmanb/score-forge` at `622f0b5884350ff666ba5e18b49abf
 | Staff and piano-roll editors | The notation editor supports ordinary and dotted values, ties and articulation. Tuplets and independent performance offsets require broader model and rendering changes. |
 
 Run the existing Android CI unit target against the clean checkout. Use the CI SDK versions and verified starter bank. Track the build and fixture results in [COMPOSER_TEST_RESULTS.md](COMPOSER_TEST_RESULTS.md).
+
+The 0.2.59 integration uses upstream commit `3d7e8ca`, which adds the timestamp seek bar and selected MIDI track transfer. See [current progress](COMPOSER_PROGRESS.md).
 
 ## First vertical slice
 
